@@ -15,7 +15,7 @@ final class Deep {
         String l = heard.toLowerCase(java.util.Locale.ROOT);
         String f = l.matches(".*\\b(calculate|solve|code|program|script|function|prove|derive|debug)\\b.*") ? "" : Web.facts(l, Memory.of(b.c).address("city"));
         if (f.equals("?city")) f = "";
-        String sys = "You are the thinking part of JARVIS, " + b.name() + "'s voice assistant. Work the task out fully and check your result before you answer. "
+        String sys = "You are the thinking part of " + Names.bot + ", " + b.name() + "'s voice assistant. Work the task out fully and check your result before you answer. "
                 + "Return ONLY JSON: {\"spoken\":\"\",\"details\":\"\",\"code\":\"\",\"place\":\"\"}. "
                 + "spoken = what JARVIS says. " + Speak.RULES + (b.kannada() ? "Write spoken in Kannada script. " : "")
                 + "details = the full answer in plain text for the screen, at most 250 words, steps on their own lines. "

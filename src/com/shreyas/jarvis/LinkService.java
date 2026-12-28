@@ -84,9 +84,43 @@ public class LinkService extends Service {
             if (k.length != 32) return "bad key";
             Files.write(file(c).toPath(), k);
             c.stopService(new Intent(c, LinkService.class));
-            new Handler(Looper.getMainLooper()).postDelayed(() -> start(c), 700);
+            VoiceGate.prefs(c).edit().remove("linkSince").apply();        // SCAN_V1: a new laptop, a new line
+            new Handler(Looper.getMainLooper()).postDelayed(() -> { VoiceGate.prefs(c).edit().remove("linkSince").apply(); start(c); }, 700);
             return "linked";
         } catch (Exception e) { return "bad key"; }
+    }
+
+    /** OWNERLINK_V1: the new connection did not work out, so the old one stays */
+    static void back(Context c, byte[] old) {
+        if (old != null) { pair(c, Base64.getEncoder().encodeToString(old)); return; }
+        file(c).delete();
+        c.stopService(new Intent(c, LinkService.class));
+    }
+
+    /** the key before this one: kept until the laptop has said that it uses the new one */
+    static File before(Context c) { return new File(c.getNoBackupFilesDir(), "link.old"); }
+    static byte[] older(Context c) { try { byte[] k = Files.readAllBytes(before(c).toPath()); return k.length == 32 ? k : null; } catch (Exception e) { return null; } }
+    static volatile boolean settled = false;
+
+    /** says "paired" with the new key until the laptop answers. Only when it surely never arrived, the old key comes back. */
+    static void settle(Context c, byte[] old) {
+        settled = false;
+        final byte[] now = key(c);
+        try { if (old != null) Files.write(before(c).toPath(), old); } catch (Exception e) { }
+        new Thread(() -> {
+            boolean tried = false;
+            long end = System.currentTimeMillis() + 40000;
+            Ear.sleep(1500);
+            while (!settled && System.currentTimeMillis() < end) {
+                LinkService s = me;
+                if (s != null && s.lastLine > 0) {
+                    tried = true;
+                    try { LinkJoin.post(now, new JSONObject().put("k", "paired").put("c", "").put("text", Build.MODEL)); } catch (Exception e) { }
+                    for (int i = 0; i < 12 && !settled; i++) Ear.sleep(500);
+                } else Ear.sleep(500);
+            }
+            if (!settled && !tried && Arrays.equals(now, key(c))) back(c, old);
+        }, "JSettle").start();
     }
 
     static void start(Context c) {
@@ -155,7 +189,7 @@ public class LinkService extends Service {
         nm.createNotificationChannel(cc);
         nm.createNotificationChannel(new NotificationChannel(CH_MISS, "Missed calls from the laptop", NotificationManager.IMPORTANCE_DEFAULT));
         Notification n = new Notification.Builder(this, CH).setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("JARVIS can call you").setContentText("Linked with your laptop").setOngoing(true)
+                .setContentTitle(Names.out("JARVIS can call you")).setContentText("Linked with your laptop").setOngoing(true)
                 .setContentIntent(PendingIntent.getActivity(this, 31, new Intent(this, AssistActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
         try { startForeground(31, n); } catch (Exception e) { android.util.Log.i("JLINK", "foreground: " + e); stopSelf(); return; }
         me = this;
@@ -276,10 +310,15 @@ public class LinkService extends Service {
     /* ---------------- PHONE_ORDERS: the owner speaks to the laptop at any time ---------------- */
     static final String PC = "(?:laptop|lap top|computer|pc)", MY = "(?:my|the|our)";
 
-    /** null = not for the laptop, "" = "call my laptop", "?" = "is my laptop on", otherwise the order itself */
+    static final String SCAN = "!scan";              // SCAN_V1: "connect my laptop": the scanner, not a call
+
+    /** null = not for the laptop, SCAN = open the scanner, "" = "call my laptop", "?" = "is my laptop on", otherwise the order itself */
     static String order(String heard) {
         String t = heard == null ? "" : heard.trim().replaceAll("[.?!,]+(?=\\s|$)", "").replaceAll("\\s+", " ").replaceAll("(?i)^((hey|ok|okay|please|jarvis|can you|could you) )+", "").replaceAll("(?i)( please| jarvis)+$", "");
         String l = t.toLowerCase(Locale.ROOT);
+        String here = "(?:this |my |the )?(?:phone|mobile)", pc = "(?:" + MY + " |a |another |this )?(?:new |other )?" + PC;
+        if (l.matches("(connect|link|pair|join|scan|add)( " + here + "( to| with| and)?)? " + pc + "( to| with| and)?( " + here + ")?( together| again| now)?")
+                || l.matches("(scan|read)( the| my| a)? ((laptop|computer|pc|qr|square|connection) )?(qr )?code( (on|from|of|in) " + pc + ")?( screen)?|(open|start|show)( the| my)? ((qr|code|laptop) )?scanner|scan to connect")) return SCAN;
         if (l.matches("(call|ring|dial|connect|connect me|talk|speak|link)( to| with)? " + MY + " " + PC)) return "";
         if (l.matches("(is|check if) " + MY + " " + PC + "( is)? (still )?(on|online|awake|running|working|connected)( now)?")) return "?";
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(?:tell|ask|order|command|make|let|get) " + MY + " " + PC + " (?:to |and |that )?(.{2,300})$").matcher(t);
@@ -299,10 +338,11 @@ public class LinkService extends Service {
     /** the same answers as order(); it asks the internet, so never on the main thread */
     static String meaning(Brain b, String heard) {
         String sys = "The owner speaks to JARVIS on the phone. JARVIS also runs on the owner's laptop and can do work there. Decide what the sentence MEANS; never judge by exact words. "
-                + "It comes from speech recognition, so words may be slightly wrong; it may be English, Kannada or a mix. Return ONLY {\"for\":\"laptop|phone\",\"kind\":\"order|talk|status\",\"order\":\"\"}. "
+                + "It comes from speech recognition, so words may be slightly wrong; it may be English, Kannada or a mix. Return ONLY {\"for\":\"laptop|phone\",\"kind\":\"order|talk|status|pair\",\"order\":\"\"}. "
                 + "for=laptop only when something must be done, looked up or answered ON the owner's own laptop (also called computer, PC, system, desktop), or the owner wants to be connected with it. "
                 + "kind=order: a piece of work; put it in \"order\" as a clear English command WITHOUT mentioning the laptop, but keep every detail, names, numbers and wishes such as call me when it is done. If the laptop itself is the object (shut down my laptop) write: shut down the computer. "
                 + "kind=talk: the owner wants to be connected or to speak with the laptop. kind=status: the owner asks if the laptop is on, awake or reachable. "
+                + "kind=pair: the owner wants to set up the link between this phone and a laptop (pair them, join them, use a new laptop, scan the code on its screen); for=laptop then too. "
                 + "for=phone for everything else: questions about laptops or computers in general, buying one, the phone's own system settings, or calling or messaging a person (tell mom I am on my laptop).";
         try {
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{[\\s\\S]*\\}").matcher(b.ask("The owner said: " + JSONObject.quote(heard), sys, false, Brain.MODELS, 5000, 200, 0));
@@ -310,7 +350,7 @@ public class LinkService extends Service {
             JSONObject j = new JSONObject(m.group());
             if (!j.optString("for").equals("laptop")) return null;
             String k = j.optString("kind"), o = j.optString("order").trim();
-            return k.equals("talk") ? "" : k.equals("status") ? "?" : o.length() > 1 ? o.substring(0, Math.min(300, o.length())) : null;
+            return k.equals("pair") ? SCAN : k.equals("talk") ? "" : k.equals("status") ? "?" : o.length() > 1 ? o.substring(0, Math.min(300, o.length())) : null;
         } catch (Exception e) { return null; }
     }
 
@@ -333,8 +373,16 @@ public class LinkService extends Service {
         s.lastVoice = System.currentTimeMillis();
         android.app.KeyguardManager km = (android.app.KeyguardManager) s.getSystemService(KEYGUARD_SERVICE);
         LinkService k = me;
-        if (key(s) == null) { s.say("This phone is not linked with your laptop yet."); return true; }
         if (!owner) { s.say("Sorry, only my owner can use the laptop."); return true; }
+        if (o.equals(SCAN) || key(s) == null) {        // SCAN_V1
+            s.busy = true;
+            s.brain.byOwner = true;
+            s.brain.ui = SessionService.uiAct != null ? SessionService.uiAct : s;
+            Brain.Reply r = s.brain.scan();
+            if (!o.equals(SCAN)) r.say = "This phone is not connected with a laptop yet. On the laptop, open my settings and choose connect phone. Then hold the phone in front of the code.";
+            s.answer(r);
+            return true;
+        }
         // until JARVIS knows the owner's voice, the phone's own lock proves who it is
         if (!VoiceGate.enrolled(s) && km != null && km.isDeviceLocked()) { s.say("Please unlock your phone first. Then say it again."); return true; }
         if (k == null || k.lastLine == 0) { start(s); s.say("I have no line to the laptop. Please check the internet and try again."); return true; }
@@ -416,6 +464,8 @@ public class LinkService extends Service {
         String k = m.optString("k"), id = m.optString("c"), t = m.optString("text");
         if (k.equals("up")) { open(m); return; }
         if (k.equals("wake") || k.equals("shut")) { waking(m); return; }
+        if (k.equals("linked")) { settled = true; before(this).delete(); ScanActivity.linked(m.optString("name")); return; }        // SCAN_V1
+        if (k.equals("ask")) { LinkJoin.ask(this, m); return; }                                // OWNERLINK_V1: may this phone or computer in?
         long age = System.currentTimeMillis() - m.optLong("t");
         android.util.Log.i("JLINK", "got " + k + ", " + age + " ms old");
         if (k.equals("call")) {
@@ -497,9 +547,9 @@ public class LinkService extends Service {
         PendingIntent yes = PendingIntent.getActivity(this, 34, new Intent(open).putExtra("answer", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent no = PendingIntent.getBroadcast(this, 35, new Intent(this, LinkReceiver.class).putExtra("decline", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = new Notification.Builder(this, CH_CALL).setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("JARVIS is calling").setContentText("From your laptop").setCategory(Notification.CATEGORY_CALL)
+                .setContentTitle(Names.out("JARVIS is calling")).setContentText("From your laptop").setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true).setContentIntent(pi).setFullScreenIntent(pi, true);
-        if (Build.VERSION.SDK_INT >= 31) b.setStyle(Notification.CallStyle.forIncomingCall(new Person.Builder().setName("JARVIS").setImportant(true).build(), no, yes));
+        if (Build.VERSION.SDK_INT >= 31) b.setStyle(Notification.CallStyle.forIncomingCall(new Person.Builder().setName(Names.out("JARVIS")).setImportant(true).build(), no, yes));
         else b.addAction(new Notification.Action.Builder(null, "Decline", no).build()).addAction(new Notification.Action.Builder(null, "Answer", yes).build());
         try { getSystemService(NotificationManager.class).notify(33, b.build()); } catch (Exception e) { android.util.Log.i("JLINK", "note: " + e); }
     }
@@ -543,7 +593,7 @@ public class LinkService extends Service {
     void missedNote() {
         PendingIntent pi = PendingIntent.getActivity(this, 36, new Intent(this, CallActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("answer", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         getSystemService(NotificationManager.class).notify(36, new Notification.Builder(this, CH_MISS).setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("JARVIS called you").setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(pi).build());
+                .setContentTitle(Names.out("JARVIS called you")).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(pi).build());
     }
 
     /* ---------------- the call (used by the call screen and the conversation) ---------------- */

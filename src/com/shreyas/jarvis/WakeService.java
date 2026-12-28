@@ -63,20 +63,27 @@ public class WakeService extends Service {
 
     @Override public IBinder onBind(Intent i) { return null; }
 
+    Notification card() {
+        PendingIntent tap = PendingIntent.getActivity(this, 1, new Intent(this, AssistActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CH)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(Names.out("JARVIS is listening for “Hey Jarvis”"))
+                .setContentText("Say “always listen off” to stop. Tap to talk.")
+                .setContentIntent(tap)
+                .setOngoing(true)
+                .build();
+    }
+
+    /** NAMES_V1: the name was changed */
+    void note() { if (running && me == this) getSystemService(NotificationManager.class).notify(11, card()); }
+
     @Override
     public void onCreate() {
         super.onCreate();
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CH, "JARVIS listening", NotificationManager.IMPORTANCE_LOW));
-        PendingIntent tap = PendingIntent.getActivity(this, 1, new Intent(this, AssistActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CH)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("JARVIS is listening for “Hey Jarvis”")
-                .setContentText("Say “always listen off” to stop. Tap to talk.")
-                .setContentIntent(tap)
-                .setOngoing(true)
-                .build();
+        Notification n = card();
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(11, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
             else startForeground(11, n);
@@ -140,7 +147,7 @@ public class WakeService extends Service {
 
     /** "hey jarvis", "ok jarvis", "jarvis open youtube" ... */
     boolean heard(String s) {
-        String l = s.toLowerCase(Locale.ROOT);
+        String l = Names.canon(s).toLowerCase(Locale.ROOT);      // NAMES_V1: "hey ultron" counts as "hey jarvis"
         int at = -1;
         for (String w : new String[]{"jarvis", "jarvis's", "jervis", "travis", "javis", "service"}) {
             int k = l.indexOf(w);
@@ -151,6 +158,7 @@ public class WakeService extends Service {
         quietUntil = System.currentTimeMillis() + 15000;
         Intent i = new Intent(this, AssistActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        i.putExtra("wake", true);              // BAR_V112
         if (rest.length() > 2) i.putExtra("command", rest).putExtra("key", AssistActivity.KEY);
         try {
             if (Settings.canDrawOverlays(this) || Build.VERSION.SDK_INT < 29) startActivity(i);
@@ -166,7 +174,7 @@ public class WakeService extends Service {
         nm.createNotificationChannel(new NotificationChannel("jarvis_wake", "Hey Jarvis", NotificationManager.IMPORTANCE_HIGH));
         PendingIntent pi = PendingIntent.getActivity(this, 2, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         nm.notify(12, new Notification.Builder(this, "jarvis_wake").setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Yes? Tap to talk to JARVIS").setContentIntent(pi).setAutoCancel(true)
+                .setContentTitle(Names.out("Yes? Tap to talk to JARVIS")).setContentIntent(pi).setAutoCancel(true)
                 .setFullScreenIntent(pi, true).build());
     }
 
@@ -177,14 +185,16 @@ public class WakeService extends Service {
             audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0);
             audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0);
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0);
-            h.postDelayed(() -> {
-                try {
-                    audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0);
-                    audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0);
-                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
-                } catch (Exception e) { }
-            }, 500);
+            hushed = true;
+            h.postDelayed(this::unhush, 500);
         } catch (Exception e) { }
+    }
+
+    boolean hushed = false;
+    void unhush() {
+        if (!hushed) return;
+        hushed = false;
+        for (int x : new int[]{AudioManager.STREAM_SYSTEM, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_MUSIC}) try { audio.adjustStreamVolume(x, AudioManager.ADJUST_UNMUTE, 0); } catch (Exception e) { }
     }
 
     @Override
@@ -192,6 +202,7 @@ public class WakeService extends Service {
         running = false;
         if (me == this) me = null;
         h.removeCallbacksAndMessages(null);
+        unhush();
         try { if (sr != null) sr.destroy(); } catch (Exception e) { }
         super.onDestroy();
     }

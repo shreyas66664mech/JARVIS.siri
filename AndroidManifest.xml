@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.shreyas.jarvis"
-    android:versionCode="34"
-    android:versionName="1.11">
+    android:versionCode="35"
+    android:versionName="1.12">
     <!-- ADD_CONTACT_PATCH: v2.4 -->
     <!-- ASSISTANT_V3: v3.0 phone assistant -->
 
@@ -56,6 +56,7 @@
     </queries>
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:label="JARVIS"
         android:icon="@mipmap/ic_launcher"
@@ -118,6 +119,16 @@
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:taskAffinity="com.shreyas.jarvis.assist"
+            android:excludeFromRecents="true"
+            android:screenOrientation="portrait" />
+        <!-- SCAN_V1: reads the code on the laptop's screen -->
+        <activity
+            android:name=".ScanActivity"
+            android:exported="false"
+            android:label="Connect your laptop"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:taskAffinity="com.shreyas.jarvis.scan"
             android:excludeFromRecents="true"
             android:screenOrientation="portrait" />
         <!-- V38: first-run setup: the owner's name and Gemini key -->

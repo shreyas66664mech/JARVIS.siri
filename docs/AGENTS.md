@@ -1,6 +1,6 @@
 # JARVIS phone app: the five agents
 
-Part of version 1.11. Everything runs inside the JARVIS app.
+Part of version 1.12. Everything runs inside the JARVIS app.
 
 ## How a sentence travels
 
@@ -100,4 +100,5 @@ The answer comes first. At most two sentences, one in car mode. No lists, links,
 
 ## Tests
 
-Over USB, `TestReceiver` answers what JARVIS would do (`--es dry 'sentence' --ez route true`) and uses a separate test memory.
+`backups/power_tests/t_phone_agents.py` on the laptop, with the phone on USB. It only asks what JARVIS would do, and uses a separate test memory.
+Groups: `edge memory guest cloud deep offline old`.

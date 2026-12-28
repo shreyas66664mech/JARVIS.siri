@@ -135,7 +135,7 @@ public class CallActivity extends Activity implements SessionService.Ui {
     @Override public void level(float v) { orb.level = v; }
     @Override public void heard(String s) { if (talking) runOnUiThread(() -> heardV.setText(s == null ? "" : s)); }
     @Override public void reply(String say, String card) { if (talking) runOnUiThread(() -> sayV.setText(say == null ? "" : say)); }
-    @Override public void hint(String s) { runOnUiThread(() -> hintV.setText(s == null ? "" : s.replace("“go back Jarvis” when you're done", "goodbye to hang up"))); }
+    @Override public void hint(String s) { runOnUiThread(() -> hintV.setText(s == null ? "" : s.replace(Names.out("“go back Jarvis” when you're done"), "goodbye to hang up"))); }
     @Override public void closePanel() { if (talking) runOnUiThread(this::leave); }
     @Override public void runAction(Brain.Reply r) { }
 
@@ -283,7 +283,7 @@ public class CallActivity extends Activity implements SessionService.Ui {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF0A1526, 0xFF05080F}));
         root.setPadding(dp(20), dp(64), dp(20), dp(48));
-        text(root, 34, Color.WHITE, 0).setText("JARVIS");
+        text(root, 34, Color.WHITE, 0).setText(Names.out("JARVIS"));
         stateV = text(root, 16, 0xFF8FF0FF, 4);
         stateV.setText("Your laptop is calling");
         orb = new Orb();

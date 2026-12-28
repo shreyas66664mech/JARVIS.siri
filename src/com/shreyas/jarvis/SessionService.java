@@ -103,14 +103,14 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     static void attach(Activity a, Ui u) {
         uiAct = a; ui = u;
         SessionService s = me;
-        if (s != null) s.h.post(() -> { s.showOrb(false); s.push(); });
+        if (s != null) s.h.post(() -> { s.look(); s.push(); });
     }
 
     static void detach(Ui u) {
         if (ui != u) return;
         ui = null; uiAct = null;
         SessionService s = me;
-        if (s != null) s.h.post(() -> { if (!s.ending) s.showOrb(true); });
+        if (s != null) s.h.post(() -> { if (!s.ending) s.look(); });
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -125,8 +125,8 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         PendingIntent tap = PendingIntent.getActivity(this, 5, new Intent(this, AssistActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CH)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("JARVIS is listening to you")
-                .setContentText("Say “go back Jarvis” when you are done. Tap to open.")
+                .setContentTitle(Names.out("JARVIS is listening to you"))
+                .setContentText(Names.out("Say “go back Jarvis” when you are done. Tap to open."))
                 .setContentIntent(tap)
                 .setOngoing(true)
                 .build();
@@ -168,16 +168,19 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         ending = true;
         if (LinkService.live()) { LinkService.over(this); CallActivity.shut(); }        // CALL_V1
         Agent.stop();
-        if (quiet) stopPlayer();
+        if (quiet) { turn++; stopPlayer(); }     // turn: an answer that is still being loaded is not spoken any more
         me = null;
         recognizerOn = false;
         try { ear.stop(); } catch (Exception e) { }
         stopRecognizer();
         showOrb(false);
+        showBin(false, false);
+        TopBar.close(this, ui == null);          // BAR_V112: the bar closes, the ball says goodbye through its circle
         Ui u = ui;
         if (u != null) u.closePanel();
         WakeService.quietUntil = System.currentTimeMillis() + 1500;
         h.removeCallbacksAndMessages(null);
+        unhush();
         try { if (tts != null) { if (!quiet && tts.isSpeaking()) h.postDelayed(tts::shutdown, 6000); else tts.shutdown(); } } catch (Exception e) { }
         stopForeground(true);
         stopSelf();
@@ -185,7 +188,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
 
     @Override
     public void onDestroy() {
-        if (!ending) { ending = true; me = null; try { ear.stop(); } catch (Exception e) { } stopRecognizer(); showOrb(false); try { tts.shutdown(); } catch (Exception e) { } }
+        if (!ending) { ending = true; me = null; try { ear.stop(); } catch (Exception e) { } stopRecognizer(); showOrb(false); TopBar.close(null, false); try { tts.shutdown(); } catch (Exception e) { } }
         super.onDestroy();
     }
 
@@ -311,8 +314,11 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     /** V8voice: "keep this one": save the voice that is playing now */
     void voiceKeep() { prefs.edit().putString("voice", prefs.getString("voiceTry", "")).apply(); }
 
-    void say(String text) {
+    void say(String raw) {
+        final String text = Names.out(raw);      // NAMES_V1
         tm("say start");
+        look();
+        TopBar.say(this, brain, lastHeard, text, lastCard);      // BAR_V112
         busy = true;
         ear.hold = true;                  // don't listen to ourselves
         stopRecognizer();
@@ -345,6 +351,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
 
     void afterSpeaking() {
         if (ending || mode != 3) return;
+        TopBar.said();
         Runnable r = afterSay;
         afterSay = null;
         if (r != null) try { r.run(); } catch (Exception e) { }
@@ -399,6 +406,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     // ---- Ear callbacks (from the ear's own thread) ----
     @Override public void level(float v) {
         lvl = v;
+        TopBar.level = v;
         Ui u = ui;
         if (u != null) u.level(v);
         Orb o = orb;
@@ -442,7 +450,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         // V311f: once the owner's voice is learned, a command counts only when the voice check matches (no score = not owner)
         boolean owner = !VoiceGate.enrolled(this) || (r != null && r.ok);
         if (!owner && !VoiceGate.guest(this)) { refuse(r); return; }
-        if (texts != null) { runText(Brain.pick(texts, conf), owner); return; }
+        if (texts != null) { runText(Brain.pick(Names.canon(texts), conf), owner); return; }
         recognizePipe(pcm, len, owner);
     }
 
@@ -512,7 +520,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
             quiet(isOwner && s.who != null ? "Sorry, I didn't catch that. Say it again." : "");
             return;
         }
-        String t = Brain.pick(s.text, null);
+        String t = Brain.pick(Names.canon(s.text), null);
         android.util.Log.i("JOWNER", "decided after " + (System.currentTimeMillis() - s.t0) + " ms, owner " + isOwner + ", guest " + VoiceGate.guest(this));
         boolean anyone = VoiceGate.guest(this) && Brain.control(t) == 0;       // guests can ask anything, but not change the modes
         if (isOwner || anyone || Brain.halt(t)) { accept(s, t, isOwner); return; }
@@ -557,7 +565,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         Ui u = ui;
         if (u != null && refusals >= 3) u.offerSetup();
         // behind other apps, or again and again (people talking in the room): show it, but don't talk
-        if (u == null || audio.isMusicActive() || now - lastReject < 20000) { quiet(why); return; }
+        if (u == null || audio.isMusicActive() || now - lastReject < 20000) { quiet(why); TopBar.note(why); return; }
         lastReject = now;
         lastHeard = "";
         u.heard("");
@@ -586,7 +594,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
                     if (r == null || r.isEmpty() || r.get(0).trim().isEmpty()) { pipeFailed(SpeechRecognizer.ERROR_NO_MATCH, len); return; }
                     if (!prefs.getBoolean("pipeOk" + capMode, false)) prefs.edit().putBoolean("pipeOk" + capMode, true).apply();
                     pipeFails = 0;
-                    runText(Brain.pick(r, p.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)), owner);
+                    runText(Brain.pick(Names.canon(r), p.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)), owner);
                 }
                 @Override public void onError(int e) {
                     if (done[0]) return; done[0] = true;
@@ -717,11 +725,12 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     }
     final Runnable listenRun = this::listen;
     long lastMedia = 0;
+    long graceUntil = 0;                         // BAR_V112: just called: listen, also while music plays
 
     /** Android's recognizer takes the sound away from other apps, which paused the video every few seconds.
      *  So while something plays and the panel is closed, JARVIS rests; a tap on the circle opens the panel and it listens. */
     boolean mediaResting() {
-        if (ui != null || busy || !audio.isMusicActive()) return false;
+        if (ui != null || busy || System.currentTimeMillis() < graceUntil || !audio.isMusicActive()) return false;
         lastMedia = lastVoice = System.currentTimeMillis();
         return true;
     }
@@ -743,7 +752,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
         i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-        if (Build.VERSION.SDK_INT >= 33) i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, HINTS);
+        if (Build.VERSION.SDK_INT >= 33) i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, Names.hints(HINTS));
         return i;
     }
 
@@ -777,13 +786,16 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
             if (audio.isMusicActive()) return;
             audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0);
             audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0);
-            h.postDelayed(() -> {
-                try {
-                    audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0);
-                    audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0);
-                } catch (Exception e) { }
-            }, 500);
+            hushed = true;
+            h.postDelayed(this::unhush, 500);
         } catch (Exception e) { }
+    }
+
+    boolean hushed = false;
+    void unhush() {
+        if (!hushed) return;
+        hushed = false;
+        try { audio.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0); audio.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0); } catch (Exception e) { }
     }
 
     /* ======================= thinking and doing ======================= */
@@ -803,6 +815,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
 
     /** is this point under our own floating circle? */
     boolean orbCovers(int x, int y) {
+        if (TopBar.covers(x, y)) return true;
         Orb o = orb;
         if (o == null) return false;
         int[] at = new int[2];
@@ -810,7 +823,8 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         return x >= at[0] && x <= at[0] + o.getWidth() && y >= at[1] && y <= at[1] + o.getHeight();
     }
 
-    void runText(String heard, boolean owner) {
+    void runText(String raw, boolean owner) {
+        final String heard = Names.canon(raw);      // NAMES_V1
         if (LinkService.live()) { LinkService.heard(this, heard, owner); return; }      // CALL_V1: on a call, the laptop does it
         if (LinkService.state == 1) { busy = false; againLater(1500); return; }          // it rings: that was the ringtone
         if (Agent.running()) {                 // while it works: only "stop", or the answer to its question
@@ -894,16 +908,26 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     }
 
     /* ======================= showing the state ======================= */
+    /** BAR_V112: which face now? The big panel, the ball with the Stop sign (while it works in an app), or the bar at the top */
+    void look() {
+        if (ending) return;
+        if (ui != null) { showOrb(false); if (TopBar.open) showBin(false, false); TopBar.close(null, false); }
+        else if (Agent.running()) { if (TopBar.open) showBin(false, false); TopBar.close(null, false); showOrb(true); }
+        else { showOrb(false); TopBar.open(this, false); }
+    }
+
     void setMode(int m) {
         mode = m;
+        look();
+        TopBar.mode(m);
         Ui u = ui;
         if (u != null) u.state(m);
         Orb o = orb;
         if (o != null) o.mode = m;
     }
 
-    void hint(String s) { lastHint = s; Ui u = ui; if (u != null) u.hint(s); }
-    void heardUi(String s) { lastHeard = s; Ui u = ui; if (u != null) u.heard(s); }
+    void hint(String s) { s = Names.out(s); lastHint = s; Ui u = ui; if (u != null) u.hint(s); }
+    void heardUi(String s) { s = Names.out(s); lastHeard = s; TopBar.heard(s); Ui u = ui; if (u != null) u.heard(s); }
 
     /** a panel that just opened catches up */
     void push() {
@@ -963,6 +987,9 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         return e.getRawY() > m.heightPixels - dp(170) && Math.abs(e.getRawX() - m.widthPixels / 2f) < dp(90);
     }
 
+    /** DRAG_V1: the bar only has to be dropped low on the screen, near the X */
+    boolean inBin(MotionEvent e) { return e.getRawY() > getResources().getDisplayMetrics().heightPixels - dp(210); }
+
     void showBin(boolean show, boolean hot) {
         if (!show) { if (bin != null) { try { wm.removeView(bin); } catch (Exception x) { } bin = null; } return; }
         if (bin == null) {
@@ -1015,7 +1042,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
             cv.drawArc(new android.graphics.RectF(x - r, y - r, x + r, y + r), start, sweep, false, p);
         }
 
-        private void drawGlass(Canvas cv, float cx, float cy, float R) {
+        void drawGlass(Canvas cv, float cx, float cy, float R) {
             float t = (System.currentTimeMillis() % 100000) / 1000f;
             float level = Math.min(1f, shown);
             float vib = mode == 3 ? (float) Math.sin(t * 38) * R * 0.06f * (0.5f + level)

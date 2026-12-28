@@ -9,6 +9,22 @@ public class TestReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         String lk = i.getStringExtra("link");            // CALL_V1: the laptop's secret key, over the USB cable
         if (lk != null) { setResultData(LinkService.pair(c.getApplicationContext(), lk)); return; }
+        String sc = i.getStringExtra("scantext");       // SCAN_V1: is this a good code? Nothing is saved, and the code is never repeated.
+        if (sc != null) { setResultData(LinkCode.key(sc) != null ? "good code (not saved)" : "not a JARVIS code"); return; }
+        String jt = i.getStringExtra("jointest");       // OWNERLINK_V1: the same way as the scanner, without the camera
+        if (jt != null) {
+            final Context app = c.getApplicationContext(); final PendingResult pr = goAsync(); final String code = LinkCode.key(jt);
+            new Thread(() -> {
+                String[] r = code == null ? new String[]{null, "not a JARVIS code"} : LinkJoin.join(app, code, null);
+                if (r[0] != null) { byte[] old = LinkService.key(app); LinkService.pair(app, r[0]); LinkService.settle(app, old); }
+                pr.setResultData(r[0] != null ? "agreed" : r[1]); pr.finish();
+            }).start();
+            return;
+        }
+        if (i.getBooleanExtra("scan", false)) { Names.scan(c.getApplicationContext()); setResultData("opening"); return; }
+        if (i.getBooleanExtra("scanstate", false)) { setResultData(ScanActivity.state); return; }
+        if (i.hasExtra("testname")) { String n = i.getStringExtra("testname"); Names.test = n == null || n.isEmpty() ? null : Names.valid(n); Names.load(c); setResultData("name now " + Names.bot + (Names.test == null ? " (the saved one)" : " (only for this test)")); return; }   // NAMES_V1
+        if (i.getStringExtra("canon") != null) { setResultData(Names.canon(i.getStringExtra("canon"))); return; }
         if (i.getBooleanExtra("linkstatus", false)) { setResultData(LinkService.status(c)); return; }
         if (i.getBooleanExtra("livestatus", false)) { LiveLink l = LiveLink.me; setResultData(l == null ? "no live screen" : l.w + "x" + l.h + ", packets " + l.received + ", places " + l.count() + " of " + l.have.length + ", arrow " + l.cx + " " + l.cy); return; }
         if (owner(c, i)) return;
@@ -28,6 +44,14 @@ public class TestReceiver extends BroadcastReceiver {
             } catch (Exception e) { setResultData("" + e); }
             return;
         }
+        if (i.getBooleanExtra("bar", false)) {           // BAR_V112: what does the bar show?
+            TopBar.BarView b = TopBar.bar; TopBar.Card k = TopBar.card;
+            setResultData("open " + TopBar.open + ", session " + (s != null) + ", mode " + TopBar.mode + ", panel " + (SessionService.ui != null) + ", ball " + (s != null && s.orb != null) + ", circle " + (TopBar.fx != null)
+                    + (b == null ? ", no bar" : ", window " + b.getWidth() + "x" + b.getHeight() + " at y " + b.lp.y) + ", line [" + TopBar.line + "]" + (k == null ? "" : ", CARD " + k.kind + " | " + k.title + " | " + k.steps.size() + " steps, first " + String.join(": ", k.steps.get(0))));
+            return;
+        }
+        String bs = i.getStringExtra("barsay");
+        if (s != null && bs != null) { s.lastHeard = i.getStringExtra("q"); s.lastCard = ""; s.say(bs); setResultData("ok"); return; }
         if (i.hasExtra("offline")) { Net.testOffline = i.getBooleanExtra("offline", false); setResultData("offline " + Net.testOffline); return; }      // ROUTER_V1
         if (i.getBooleanExtra("speech", false)) { speech(c, goAsync()); return; }
         if (s != null && i.getBooleanExtra("shoot", false)) {      // does the back camera give a picture? It is measured here and thrown away, never sent.

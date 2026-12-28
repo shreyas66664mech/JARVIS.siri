@@ -18,7 +18,7 @@ public class JarvisTile extends TileService {
     @SuppressWarnings("deprecation")
     public void onClick() {
         Intent i = new Intent(this, AssistActivity.class);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("wake", true);
         if (Build.VERSION.SDK_INT >= 34)
             startActivityAndCollapse(PendingIntent.getActivity(this, 3, i, PendingIntent.FLAG_IMMUTABLE));
         else startActivityAndCollapse(i);

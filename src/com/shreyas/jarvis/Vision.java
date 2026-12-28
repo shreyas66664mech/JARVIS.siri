@@ -33,7 +33,7 @@ final class Vision {
         byte[] pic = testPic != null ? testPic : shoot(b);
         if (pic == null) return new Brain.Reply("I couldn't open the camera. Open my panel and ask again.");
         boolean read = heard.toLowerCase(java.util.Locale.ROOT).matches(".*\\b(read|scan|translate|document|bill|receipt|letter|form)\\b.*");
-        String sys = "You are the eyes of JARVIS, a voice assistant. The picture is what the phone's camera sees now. Answer the question about it. "
+        String sys = "You are the eyes of " + Names.bot + ", a voice assistant. The picture is what the phone's camera sees now. Answer the question about it. "
                 + "Return ONLY JSON: {\"spoken\":\"\",\"text\":\"\",\"place\":\"\"}. spoken = what JARVIS says. " + Speak.RULES + (b.kannada() ? "Write spoken in Kannada script. " : "")
                 + "Most important first: a danger, a road sign or a warning light, then the rest. For a warning light say what it means and what to do. "
                 + "text = every readable word, exactly as written, line by line; empty when there is none. place = the place named on a sign, else empty. "
@@ -51,7 +51,8 @@ final class Vision {
 
     /** one sharp, well lit picture from the back camera as JPEG; null when it did not work */
     static byte[] shoot(Brain b) {
-        if (SessionService.uiAct == null) {                       // Android gives the camera only to an app that is on the screen
+        final boolean opened = SessionService.uiAct == null;
+        if (opened) {                       // Android gives the camera only to an app that is on the screen
             b.start(new Intent(b.c, AssistActivity.class));
             Ear.sleep(1300);
         }
@@ -73,6 +74,7 @@ final class Vision {
         cam.start();
         try { done.await(7, TimeUnit.SECONDS); } catch (InterruptedException e) { }
         cam.stop();
+        if (opened) { SessionService.Ui u = SessionService.ui; if (u != null) u.closePanel(); }      // BAR_V112: back to the bar
         return out[0];
     }
 }

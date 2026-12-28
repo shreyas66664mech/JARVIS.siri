@@ -8,6 +8,7 @@ import android.content.Intent;
 public class LinkReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         if (i.getBooleanExtra("decline", false)) { LinkService.decline(c); return; }
+        if (i.getStringExtra("answer") != null) { LinkJoin.answer(c.getApplicationContext(), i.getStringExtra("answer"), i.getStringExtra("id")); return; }        // OWNERLINK_V1
         LinkService.check(c.getApplicationContext());
     }
 }

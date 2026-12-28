@@ -33,7 +33,7 @@ public class AssistActivity extends Activity implements SessionService.Ui {
     TextView heardV, replyV, hintV, cardV, titleV, setupV;
     LightBar bar;
     GradientDrawable cardBg;
-    boolean closing = false, started = false;
+    boolean closing = false, started = false, quick = false;      // quick (BAR_V112): only starts the conversation; the bar at the top is the face
     int tries = 0;
     boolean checked = false;        // the full-screen dashboard already checked the owner's voice
     String pending = null;          // a command that came with "Hey Jarvis ..."
@@ -64,10 +64,35 @@ public class AssistActivity extends Activity implements SessionService.Ui {
         getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         buildUi();
         pending = ownCommand(getIntent());
+        quick = quick(getIntent());
+        if (quick) {
+            findViewById(android.R.id.content).setVisibility(View.INVISIBLE);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            getWindow().setNavigationBarColor(0);
+            getWindow().setWindowAnimations(0);
+            if (!LinkService.live()) TopBar.open(this, true);
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             hint("JARVIS needs the microphone. Tap Allow.");
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE}, 7);
         }
+    }
+
+    /** "Hey Jarvis", the power button or the icon: the bar. A locked phone, driving mode and a tap on the bar: the big panel. */
+    boolean quick(Intent i) {
+        if (i == null || !TopBar.can(this) || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false;
+        if (getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean("carMode", false)) return false;
+        String a = String.valueOf(i.getAction());
+        return i.getBooleanExtra("wake", false) || a.equals(Intent.ACTION_ASSIST) || a.equals(Intent.ACTION_VOICE_COMMAND) || a.equals("android.intent.action.SEARCH_LONG_PRESS") || a.equals(Intent.ACTION_MAIN);
+    }
+
+    /** the conversation could not start behind the bar: show the panel after all */
+    void slow() {
+        if (!quick) return;
+        quick = false;
+        TopBar.close(null, false);
+        findViewById(android.R.id.content).setVisibility(View.VISIBLE);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
     }
 
     /** AGENT_V1: other apps can open this panel, but only JARVIS itself can give it a command */
@@ -96,12 +121,14 @@ public class AssistActivity extends Activity implements SessionService.Ui {
     protected void onResume() {
         super.onResume();
         LinkService.begin(this);            // CALL_V1: the line to the laptop
+        if (WakeService.isOn(this) && WakeService.me == null && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)      // after a restart of the phone nothing else starts it
+            try { startForegroundService(new Intent(this, WakeService.class)); } catch (Exception e) { }
         if (LinkService.live()) {           // a call is going on (Back was pressed): the floating ball leads back to it
             startActivity(new Intent(this, CallActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
             close();
             return;
         }
-        SessionService.attach(this, this);
+        if (!quick) SessionService.attach(this, this);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) begin();
     }
 
@@ -126,12 +153,22 @@ public class AssistActivity extends Activity implements SessionService.Ui {
             tries = 0;
             SessionService.start(this);       // started while the panel is on screen, so Android allows the microphone
             h.postDelayed(this::joined, 400);
-        } else joined();
+        } else {
+            if (quick && !started && pending == null) SessionService.me.listenNow();
+            joined();
+        }
     }
 
     void joined() {
         SessionService s = SessionService.me;
-        if (s == null) { if (!closing && ++tries < 15) h.postDelayed(this::joined, 300); else hint("I couldn't start listening. Tap the circle to try again."); return; }
+        if (s == null) { if (!closing && ++tries < 15) h.postDelayed(this::joined, 300); else { slow(); hint("I couldn't start listening. Tap the circle to try again."); } return; }
+        if (quick) {
+            started = true;
+            s.graceUntil = System.currentTimeMillis() + 15000;
+            sendPending();
+            h.postDelayed(this::close, 300);
+            return;
+        }
         SessionService.attach(this, this);
         if (!started) {
             started = true;
@@ -150,7 +187,7 @@ public class AssistActivity extends Activity implements SessionService.Ui {
         String cmd = pending;
         pending = null;
         if (VoiceGate.enrolled(this) && !VoiceGate.guest(this) && !checked) s.say("Yes? Please say that once more, so I know it's you.");
-        else s.runCommand(cmd, true);
+        else s.runCommand(cmd, checked || !VoiceGate.enrolled(this));       // guest mode: anyone may talk, but nobody becomes the owner by it
     }
 
     /* ---------------- SessionService.Ui: show what the conversation is doing ---------------- */

@@ -15,12 +15,12 @@ echo "1/6 resources"
     --java build/gen --min-sdk-version 26 --target-sdk-version 34 build/res/res.zip
 echo "2/6 java"
 SHERPA=libs/sherpa/java   # V8c: sherpa-onnx Java wrapper (speaker model)
-javac -nowarn -Xlint:none -source 17 -target 17 -encoding UTF-8 -cp "$JAR;libs/face/java_jar/classes.jar" -d build/obj \
+javac -nowarn -Xlint:none -source 17 -target 17 -encoding UTF-8 -cp "$JAR;libs/face/java_jar/classes.jar;libs/zxing/core-3.5.3.jar" -d build/obj \
     $(find src build/gen $SHERPA -name '*.java') 2>&1 | grep -v "^warning\|bootstrap class path\|^1 warning" || true
 [ "${PIPESTATUS[0]}" = 0 ] && [ -f build/obj/com/shreyas/jarvis/MainActivity.class ] || { echo "JAVA COMPILE FAILED"; exit 1; }
 echo "3/6 dex"
 (cd build/obj && "$JAVA_HOME/bin/jar.exe" -cf ../classes.jar .)   # V8c: one jar keeps the command short
-"$BT/d8.bat" --release --min-api 26 --lib "$JAR" --output build/dex build/classes.jar libs/face/java_jar/classes.jar   # OWNER_V1: + face engine
+"$BT/d8.bat" --release --min-api 26 --lib "$JAR" --output build/dex build/classes.jar libs/face/java_jar/classes.jar libs/zxing/core-3.5.3.jar   # OWNER_V1: + face engine
 echo "4/6 package"
 cp build/base.apk build/unsigned.apk
 (cd build/dex && "$JAVA_HOME/bin/jar.exe" -uf ../unsigned.apk classes.dex)

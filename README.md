@@ -1,14 +1,16 @@
-# JARVIS.siri (version 1.11)
+# JARVIS.siri (version 1.12)
 
 Android voice assistant by Shreyas. The app is named **Assistant** on the home screen.
 
-**[⬇ Download JARVIS.apk (version 1.11, 130 MB)](https://github.com/shreyas66664mech/JARVIS.siri/releases/latest/download/JARVIS.apk)** and follow [the install steps](#how-to-install-jarvis-on-your-phone).
+**[⬇ Download JARVIS.apk (version 1.12, 130 MB)](https://github.com/shreyas66664mech/JARVIS.siri/releases/latest/download/JARVIS.apk)** and follow [the install steps](#how-to-install-jarvis-on-your-phone).
 
-There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.windows) (version 1.11). The two work together.
+There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.windows) (version 1.12). The two work together.
 
 ## What it can do
 **Every day**
-- Works over any app: say "Hey Jarvis", or tap the floating ball. Female or male voice.
+- Works over any app: say "Hey Jarvis". The ball jumps through a circle of light and a small bar opens at the top. Tap the bar for the big panel, swipe it up to close JARVIS, or hold it, drag it down and drop it on the ✕. Female or male voice.
+- When JARVIS explains something, the bar grows into a picture card with the steps.
+- Your own names: tap the small settings icon in the dashboard. Name it Ultron and say "Hey Ultron". "Hey Jarvis" always works too.
 - Opens apps, sends WhatsApp messages, calls people, sets alarms and reminders, plays YouTube and skips ads.
 - Back, home and recent apps by voice. Page summary. A dashboard inside the app ("open dashboard").
 - Your own orders go out at once. It asks "Which one?" only when two contacts fit.
@@ -27,6 +29,7 @@ There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.
 **Together with your laptop**
 - **Calls people for you:** "Call my mother and tell her I will come late." JARVIS calls her on WhatsApp, says it is your AI assistant, gives your message, listens, and calls you back with the answer. If she does not pick up or cuts the call, it sends her your message on WhatsApp.
 - **Calls you** when a job on the laptop is finished: two times, 45 seconds each. If you do not pick up or press Decline, it writes to your own WhatsApp chat.
+- **Connect by scanning:** tap the settings icon, then **Connect laptop**, and scan the code that JARVIS shows on the laptop. The first phone becomes the owner; each code works once. Another phone, or JARVIS on a new computer, needs your **Allow** on this phone.
 - "Tell my laptop to ...", "call my laptop", "show me my laptop's screen" (live screen and camera).
 
 The calls to other people are made by the laptop, because Android does not let an ordinary app speak inside a call. The laptop must be on and unlocked, linked with the phone, with WhatsApp Desktop signed in and VB-CABLE installed. Everything else works without a laptop.
@@ -38,12 +41,13 @@ Your voice and face prints stay on your phone. The sound of your commands goes t
 
 ## What is in this repository
 - `src/` and `res/`: the app source (Java) and resources (icons, layouts).
-- `AndroidManifest.xml`: app settings. Version name is 1.11.
+- `AndroidManifest.xml`: app settings. Version name is 1.12.
 - `build_apk.sh`: builds the APK without Gradle (aapt2, javac, d8, zipalign, apksigner).
 - `assets/speaker.onnx`: an open speaker model (WeSpeaker CAM++), used to check the owner's voice.
 - `assets/jarvis/`: the dashboard page, robot pets, and the open face models (OpenCV Zoo YuNet and SFace) for "learn my face". A face print stays only on the phone.
 - `assets/face/`: the same two face models, used by the owner lock.
 - `libs/sherpa/java/`: the sherpa-onnx Java wrapper.
+- `libs/zxing/`: ZXing core 3.5.3 (Apache License 2.0), which reads the code from the laptop. See [credits](docs/CREDITS.md).
 - `libs/face/`: ONNX Runtime 1.32 for Android (MIT licence), which runs the face models. Its library file is renamed so it can sit beside the one from sherpa-onnx.
 
 ## Not in this repository (you add these yourself)

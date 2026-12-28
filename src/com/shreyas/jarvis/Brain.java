@@ -67,7 +67,7 @@ public class Brain {
     boolean byOwner = true;       // V32: true when the voice check said this is the owner speaking
 
     Reply handle(String heard) {
-        String t = heard == null ? "" : heard.trim();
+        String t = heard == null ? "" : Names.canon(heard).trim();      // NAMES_V1
         String raw = t.toLowerCase(Locale.ROOT).replaceAll("[.?!,]+", " ").replaceAll("\\s+", " ").trim();
         // AGENT_V1: the answer to "Send it? Yes or no?" (anything else, or silence, means no)
         Reply h0 = held;
@@ -111,9 +111,12 @@ public class Brain {
             r.stop = true;
             return r;
         }
-        String l = raw.replaceAll("^(hey |ok |okay )?jarvis[ ,.]*", "").trim();
+        String l = raw.replaceAll("^(hey |hi |hello |ok |okay )?jarvis[ ,.]*", "").trim();
         if (l.isEmpty()) return new Reply("Yes, " + name() + "?");
         Reply r = voice(l);
+        String[] nm = r == null ? Names.order(t) : null;            // NAMES_V1: "call me Tony", "your name is Ultron now"
+        if (nm != null) r = Names.change(this, nm[0], nm[1]);
+        if (r == null && LinkService.SCAN.equals(LinkService.order(l))) r = scan();
         // ROUTER_V1: the traffic control decides first; what it does not take goes on in the old order below
         String q = t;
         Router.Plan pl = null;
@@ -131,6 +134,15 @@ public class Brain {
         if (r == null) r = key().isEmpty() || Net.online(c) ? gemini(q, pl) : Router.offline(this, q, false);
         remember(t, r.say);
         if (pl != null) Router.after(this, pl, l, r);
+        return r;
+    }
+
+    /** SCAN_V1: the camera reads the code on the laptop's screen */
+    Reply scan() {
+        if (!byOwner && VoiceGate.enrolled(c)) return new Reply("Sorry, only my owner can change that.");
+        Reply r = new Reply("Okay. On the laptop, open my settings and choose connect phone. Then hold the phone in front of the code.");
+        r.act = () -> start(new Intent(c, ScanActivity.class));
+        r.leaves = true;
         return r;
     }
 
@@ -598,7 +610,7 @@ public class Brain {
                 && !heard.toLowerCase(Locale.ROOT).matches(".*\\b(call|phone|ring|dial|send|message|text|whatsapp)\\b (up |to |my |a )*(?!price|rate|stock)\\p{L}+.*");      // an order about a person is no web search
         StringBuilder past = new StringBuilder();
         for (String[] h : history) past.append("Owner: ").append(h[0]).append("\nJARVIS: ").append(h[1]).append("\n");
-        String sys = "You are JARVIS, the owner's personal voice assistant on an Android phone (JARVIS app 1.11). The conversation stays open until the owner says go back Jarvis. "
+        String sys = "You are " + Names.bot + ", the owner's personal voice assistant on an Android phone (JARVIS app 1.12). " + (Names.custom() ? "The owner gave you the name " + Names.bot + "; Jarvis is your old name and also means you. " : "") + "The conversation stays open until the owner says go back " + Names.bot + ". "
                 + "The owner's name is " + name() + ". Be warm, quick and short: one or two spoken sentences, no lists, no markdown. "
                 + (kannada() ? "Reply in Kannada script. " : "Reply in the language the owner used (English or Kannada). ")
                 + "Return ONLY one JSON object: {\"action\":\"...\",\"target\":\"...\",\"message\":\"...\",\"reply\":\"...\"}. "
@@ -607,7 +619,9 @@ public class Brain {
                 + "whatsapp (target contact name, message text), sms (target contact, message), youtube (target search), "
                 + "search (target query), navigate (target place), alarm (target HH:MM 24-hour), timer (target seconds), "
                 + "flashlight_on, flashlight_off, volume_up, volume_down, settings (target wifi|bluetooth|display|sound|battery|location|apps), "
-                + "open_url (target https link), alarm_off (target HH:MM, next or all), agent (target = the whole task in clear words; for anything that needs several taps inside an app or a setting, such as searching in a shopping app, switching a setting on, or finding something in an app), add_contact (target name, message number), stop. "
+                + "open_url (target https link), alarm_off (target HH:MM, next or all), agent (target = the whole task in clear words; for anything that needs several taps inside an app or a setting, such as searching in a shopping app, switching a setting on, or finding something in an app), add_contact (target name, message number), "
+                + "call_me (message = the name or title; only when the owner asks YOU to call them something else from now on), rename_you (message = your new name; only when the owner gives YOU, the assistant, another name), "
+                + "connect_laptop (the owner wants to link, pair or connect this phone with JARVIS on a laptop or computer, or scan the code there; not for calling the laptop), stop. "
                 + Router.ACTIONS + "reply is what you say aloud. " + (car() ? "The owner is driving: one short sentence. " : "");
         String scr = "";
         // V311b: "summarize this page" reads a longer part of the page and asks for a short spoken summary
@@ -718,6 +732,9 @@ public class Brain {
             case "open_app": { Reply r = local("open " + target); if (r != null) return r; return new Reply("I couldn't find an app called " + target + "."); }
             case "call": return call(target);
             case "talk": return talk(target, message);
+            case "call_me": return Names.change(this, "owner", message.trim().isEmpty() ? target : message);
+            case "rename_you": return Names.change(this, "bot", message.trim().isEmpty() ? target : message);
+            case "connect_laptop": return scan();
             case "whatsapp": return whatsapp(target, message, say);
             case "sms": return sms(target, message, say);
             case "youtube": { Reply r = local("play " + target); return r != null ? r : new Reply(say); }

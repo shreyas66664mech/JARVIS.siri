@@ -151,6 +151,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             + "document.getElementById('uname').textContent=n.toUpperCase()}"
             + "document.getElementById('brainT').textContent=gkey?'ONLINE':'NEEDS KEY';if(gkey)document.getElementById('startnote').textContent=''"
             + "})(" + JSONObject.quote(k) + "," + JSONObject.quote(n) + ")}catch(e){}", v -> copyKey());
+        Names.tell(this);
     }
 
     /** ASSISTANT_V3: the panel needs the key and name the owner typed into the JARVIS page (kept in this app only) */
@@ -193,7 +194,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         want.putExtra(RecognizerIntent.EXTRA_LANGUAGE, srLang);
         want.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         want.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
-        if (Build.VERSION.SDK_INT >= 33) want.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, SessionService.HINTS);
+        if (Build.VERSION.SDK_INT >= 33) want.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, Names.hints(SessionService.HINTS));
         ownEar = new Ear(this, new Ear.Listener() {
             LiveWords w;
             volatile VoicePrint.Result who;
@@ -243,7 +244,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         ownEar.hold = false;
         if (VoiceGate.testModel != null) VoiceGate.log(this, "test words " + r);
         if (r == null || r.isEmpty()) return;
-        String t = Brain.pick(r, null);
+        String t = Brain.pick(Names.canon(r), null);
         boolean owner = who == null ? !VoiceGate.enrolled(this) : who.ok;
         int k = Brain.control(t);
         if (!owner && (k != 0 || !VoiceGate.guest(this))) return;
@@ -267,10 +268,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     /** PHONE_ORDERS: "tell my laptop to ..." said to the full-screen dashboard: the talking panel takes it to the laptop */
     boolean toLaptop(String t) {
+        if (Names.maybe(t)) { toPanel(t); return true; }               // NAMES_V1, SCAN_V1
         if (LinkService.key(this) == null || Brain.talkOrder(t.toLowerCase(java.util.Locale.ROOT).replaceAll("[.?!,]+", " ").replaceAll("\\s+", " ").trim()) == null && LinkService.order(t) == null && !LinkService.maybe(t)) return false;
-        startActivity(new Intent(this, AssistActivity.class).putExtra("key", AssistActivity.KEY).putExtra("command", t).putExtra("checked", true));
+        toPanel(t);
         return true;
     }
+
+    void toPanel(String t) { startActivity(new Intent(this, AssistActivity.class).putExtra("key", AssistActivity.KEY).putExtra("command", t).putExtra("checked", true)); }
+
+    void speakShort(String s) { if (ttsReady) tts.speak(Names.out(s), TextToSpeech.QUEUE_FLUSH, null, "owner"); }
 
     /** ASSISTANT_V3: once, show how to make JARVIS the phone's assistant (hold home / power to talk) */
     void assistantTip() {
@@ -372,13 +378,13 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
                 @Override public void onPartialResults(Bundle p) {
                     ArrayList<String> r = p.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (r != null && !r.isEmpty() && r.get(0).trim().length() > 0)
-                        js("window.__ajHeard&&__ajHeard(" + JSONObject.quote(r.get(0)) + ",false)");
+                        js("window.__ajHeard&&__ajHeard(" + JSONObject.quote(Names.canon(r.get(0))) + ",false)");
                 }
                 @Override public void onResults(Bundle p) {
                     srRunning = false;
                     ArrayList<String> r = p.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (r != null && !r.isEmpty() && !(!VoiceGate.enrolled(MainActivity.this) && toLaptop(r.get(0))))
-                        js("window.__ajHeard&&__ajHeard(" + JSONObject.quote(r.get(0)) + ",true)");
+                    if (r != null && !r.isEmpty() && !(!VoiceGate.enrolled(MainActivity.this) && toLaptop(Names.canon(r.get(0)))))
+                        js("window.__ajHeard&&__ajHeard(" + JSONObject.quote(Names.canon(r.get(0))) + ",true)");
                     h.postDelayed(MainActivity.this::startSr, 150);
                 }
                 @Override public void onError(int e) {
@@ -455,7 +461,38 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     /* ---------------- the bridge the JARVIS page talks to ---------------- */
     class Bridge {
-        @JavascriptInterface public String version() { return "1.11"; }
+        /* NAMES_V1 + SCAN_V1: the settings of the dashboard */
+        static final String NO = "Guest mode is on. Only my owner can change that.";
+        @JavascriptInterface public String names() {
+            try { return new JSONObject().put("owner", Names.owner(MainActivity.this)).put("bot", Names.bot).put("linked", LinkService.key(MainActivity.this) != null).toString(); } catch (Exception e) { return "null"; }
+        }
+        @JavascriptInterface public String canon(String t) { return Names.canon(t); }
+        /** "" = saved, otherwise what is wrong */
+        @JavascriptInterface public String saveNames(String owner, String bot) {
+            Context c = MainActivity.this;
+            String o = owner == null ? "" : owner.trim(), b = bot == null || bot.trim().isEmpty() ? "JARVIS" : bot.trim();
+            boolean newO = !o.equals(Names.owner(c)), newB = !b.equalsIgnoreCase(Names.bot);
+            if (!newO && !newB) return "";
+            if (Names.locked(c)) return NO;
+            if (newO && !o.isEmpty() && Names.valid(o) == null) return "Your name: 2 to 20 letters, and not an everyday word.";
+            if (newB && Names.valid(b) == null) return "My name: 2 to 20 letters, and not an everyday word like open or stop.";
+            if (newO) Names.setOwner(c, o.isEmpty() ? "" : Names.valid(o));
+            if (newB) Names.setBot(c, Names.valid(b));
+            return "";
+        }
+        @JavascriptInterface public String connectLaptop() {
+            if (Names.locked(MainActivity.this)) return NO;
+            h.post(() -> Names.scan(MainActivity.this));
+            return "";
+        }
+        /** typed or said to the page: names and the scanner belong to the talking panel */
+        @JavascriptInterface public String takes(String t) {
+            if (!Names.maybe(t)) return "";
+            if (Names.locked(MainActivity.this)) return Names.order(t) != null || LinkService.SCAN.equals(LinkService.order(t)) ? NO : "";
+            h.post(() -> toPanel(t));
+            return "yes";
+        }
+        @JavascriptInterface public String version() { return "1.12"; }
         @JavascriptInterface public String voiceName() { return niceName(enVoice); }
         @JavascriptInterface public String nextVoice() {
             if (!ttsReady) return "";
