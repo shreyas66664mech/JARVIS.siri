@@ -1,0 +1,10 @@
+build/
+*.apk
+*.apk.idsig
+*.jks
+*password*
+key.txt
+owner_voice.npy
+backups/
+libs/sherpa/jniLibs/
+libs/ort*/

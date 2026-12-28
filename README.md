@@ -1,0 +1,80 @@
+# JARVIS.siri (version 1.11)
+
+Android voice assistant by Shreyas. The app is named **Assistant** on the home screen.
+
+**[⬇ Download JARVIS.apk (version 1.11, 130 MB)](https://github.com/shreyas66664mech/JARVIS.siri/releases/latest/download/JARVIS.apk)** and follow [the install steps](#how-to-install-jarvis-on-your-phone).
+
+There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.windows) (version 1.11). The two work together.
+
+## What it can do
+**Every day**
+- Works over any app: say "Hey Jarvis", or tap the floating ball. Female or male voice.
+- Opens apps, sends WhatsApp messages, calls people, sets alarms and reminders, plays YouTube and skips ads.
+- Back, home and recent apps by voice. Page summary. A dashboard inside the app ("open dashboard").
+- Your own orders go out at once. It asks "Which one?" only when two contacts fit.
+
+**Tasks with several steps**
+- "Open settings and search for battery": it looks at the screen, does one step, checks, then does the next. Say "stop" at any time.
+- Payments and deleting are left to you.
+
+**Five agents** ([how they work](docs/AGENTS.md))
+- A router sends each sentence to the right helper: phone and car control (works offline), camera ("What is in front of me?"), deep thinking and code, private memory ("Take me there").
+
+**It knows its owner**
+- It learns your voice and face once, then obeys only you. "Guest mode on" lets everybody use it; only your voice can change that.
+- This is a light lock: a recording, a very similar voice or a good photo could fool it. It needs Android 13 or newer; older phones work without the lock.
+
+**Together with your laptop**
+- **Calls people for you:** "Call my mother and tell her I will come late." JARVIS calls her on WhatsApp, says it is your AI assistant, gives your message, listens, and calls you back with the answer. If she does not pick up or cuts the call, it sends her your message on WhatsApp.
+- **Calls you** when a job on the laptop is finished: two times, 45 seconds each. If you do not pick up or press Decline, it writes to your own WhatsApp chat.
+- "Tell my laptop to ...", "call my laptop", "show me my laptop's screen" (live screen and camera).
+
+The calls to other people are made by the laptop, because Android does not let an ordinary app speak inside a call. The laptop must be on and unlocked, linked with the phone, with WhatsApp Desktop signed in and VB-CABLE installed. Everything else works without a laptop.
+
+Please tell people that an AI assistant may call or text them for you.
+
+## Privacy
+Your voice and face prints stay on your phone. The sound of your commands goes to the phone's speech recognizer (Google) to be turned into words. Your questions go to Google Gemini. The words on your screen go to Gemini only while JARVIS does a task with several steps, or when you ask about the screen. Replies go to ElevenLabs to be spoken.
+
+## What is in this repository
+- `src/` and `res/`: the app source (Java) and resources (icons, layouts).
+- `AndroidManifest.xml`: app settings. Version name is 1.11.
+- `build_apk.sh`: builds the APK without Gradle (aapt2, javac, d8, zipalign, apksigner).
+- `assets/speaker.onnx`: an open speaker model (WeSpeaker CAM++), used to check the owner's voice.
+- `assets/jarvis/`: the dashboard page, robot pets, and the open face models (OpenCV Zoo YuNet and SFace) for "learn my face". A face print stays only on the phone.
+- `assets/face/`: the same two face models, used by the owner lock.
+- `libs/sherpa/java/`: the sherpa-onnx Java wrapper.
+- `libs/face/`: ONNX Runtime 1.32 for Android (MIT licence), which runs the face models. Its library file is renamed so it can sit beside the one from sherpa-onnx.
+
+## Not in this repository (you add these yourself)
+- `libs/sherpa/jniLibs/`: native libraries from sherpa-onnx (release v2.0.4, `sherpa-onnx-v2.0.4-android.tar.bz2`). Put them in the same folders as the tar contents.
+- A signing key `jarvis-key.jks` and its password file. Create your own with `keytool` and keep it private.
+
+## Build
+Run `bash build_apk.sh` from this folder. The build needs the Android build tools and an Android platform jar (see the paths at the top of the script).
+
+## Keys
+The Gemini and ElevenLabs API keys are typed into the app's setup screen and stored only on the phone. They are never in this repository.
+
+## Screenshots
+- `screenshots/1_panel_listening.png`: the JARVIS panel while it listens (dotted sphere, words shown).
+- `screenshots/2_floating_orb_over_home.png`: the floating ball over the home screen.
+
+## Wallpaper
+- `wallpaper/JARVIS_wallpaper.png`: the wallpaper used with JARVIS (1080x2400).
+
+## How to install JARVIS on your phone
+1. On the phone, allow installing apps from unknown sources (Settings, then Apps or Security). Only for this file.
+2. On the phone, tap [Download JARVIS.apk](https://github.com/shreyas66664mech/JARVIS.siri/releases/latest/download/JARVIS.apk). (Or build it yourself, see **Build** above.)
+3. Open the downloaded `JARVIS.apk` and tap **Install**.
+4. Open **Assistant** from the home screen. Read the 8 sentences, then look at the front camera and turn your head a little to each side.
+5. Allow the microphone, the overlay (drawing over other apps), and accessibility when asked.
+6. On the setup screen, type your name, your Gemini API key, and your ElevenLabs API key. Tap **Save and start JARVIS**.
+7. Say "what time is it" to test. Say "female version" or "male version" to change the voice.
+
+For skipping ads, alarms off and tasks on the screen, switch on **JARVIS auto send** in Settings, Accessibility.
+
+## Thanks
+The step-by-step way of working is inspired by [Opensky](https://github.com/saadkamal/opensky) (MIT licence). The ideas for some of the features came from [Mark LVIII](https://github.com/FatihMakes/Mark-LVIII); the code here is JARVIS's own.
+
+To remove JARVIS, uninstall **Assistant** like any other app.

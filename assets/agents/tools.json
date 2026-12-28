@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "about": "Commands the phone runs itself, without internet. A command is {\"tool\": name, \"args\": {...}}. Edge.check() refuses everything that does not fit.",
+  "tools": [
+    {"name": "wifi", "description": "Switch Wi-Fi on or off", "android": "Settings.Panel.ACTION_WIFI, then the switch is tapped by the accessibility service", "parameters": {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]}},
+    {"name": "bluetooth", "description": "Switch Bluetooth on or off", "android": "android.settings.BLUETOOTH_SETTINGS, then the switch is tapped by the accessibility service", "parameters": {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]}},
+    {"name": "set_brightness", "description": "Set the screen brightness", "android": "Settings.System.SCREEN_BRIGHTNESS", "parameters": {"type": "object", "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}}, "required": ["percent"]}},
+    {"name": "change_brightness", "description": "Make the screen brighter or darker", "android": "Settings.System.SCREEN_BRIGHTNESS", "parameters": {"type": "object", "properties": {"by": {"type": "integer", "minimum": -100, "maximum": 100}}, "required": ["by"]}},
+    {"name": "set_volume", "description": "Set the media volume", "android": "AudioManager.setStreamVolume", "parameters": {"type": "object", "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}}, "required": ["percent"]}},
+    {"name": "ringer", "description": "Ring, vibrate or silent", "android": "AudioManager.setRingerMode", "parameters": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["normal", "vibrate", "silent"]}}, "required": ["mode"]}},
+    {"name": "car_mode", "description": "One-sentence answers and Hey Jarvis on", "android": "app setting", "parameters": {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]}},
+    {"name": "emergency", "description": "Show the emergency number, ready to call", "android": "Intent.ACTION_DIAL tel:112", "parameters": {"type": "object", "properties": {"number": {"type": "string", "enum": ["112", "100", "101", "102", "108"]}}, "required": ["number"]}}
+  ]
+}
