@@ -67,6 +67,17 @@ public class TestReceiver extends BroadcastReceiver {
         }
         final String tp = i.getStringExtra("testpic");
         if (tp != null) try { Vision.testPic = tp.isEmpty() ? null : java.nio.file.Files.readAllBytes(new java.io.File(c.getExternalFilesDir(null), new java.io.File(tp).getName()).toPath()); } catch (Exception e) { setResultData("" + e); return; }
+        final String to = i.getStringExtra("where");      // THREE_V113: what would the laptop be asked? Nothing is done.
+        if (to != null) {
+            final PendingResult pr = goAsync();
+            new Thread(() -> {
+                String o = Duo.order(to), how = "fixed";
+                if (o == null) o = LinkService.order(to);
+                if (o == null && LinkService.maybe(to)) { how = "meaning"; o = LinkService.meaning(new Brain(c.getApplicationContext()), to); }
+                pr.setResultData(o == null ? "phone" : "laptop, " + how + ": [" + o + "]"); pr.finish();
+            }).start();
+            return;
+        }
         final String dry = i.getStringExtra("dry");      // TALK_V1: what would JARVIS do? Nothing is done.
         if (s != null && dry != null) {
             final PendingResult pr = goAsync();

@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 /** ROUTER_V1: one call to the thinking model, with or without a picture. Another provider can take its place here. */
 final class Cloud {
     /** measured with the owner's free key: the first answers in 2 to 5 seconds, the others are the spare wheels */
-    static final String[] THINK = {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash"}, LOOK = {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash"};
+    static final String[] THINK = {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash"}, LOOK = {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash"};
 
     static JSONObject call(String key, String system, String text, String jpegBase64, String[] models, boolean think, int maxTokens, int readMs) throws Exception {
         if (think || jpegBase64 != null) return Fast.race(models, 9000, 18000, readMs + 20000L, m -> one(m, key, system, text, jpegBase64, think, maxTokens, readMs));

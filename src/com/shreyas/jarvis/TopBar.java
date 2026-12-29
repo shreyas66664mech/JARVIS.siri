@@ -38,7 +38,7 @@ import java.util.Random;
  *  Tap the bar = the big panel. Swipe it up = close JARVIS.
  *  PILL_V1: it is a small pill round the camera: red for the owner, blue in guest mode. */
 final class TopBar {
-    static final String VERSION = "1.12";
+    static final String VERSION = "1.13";
     static final int WHITE = 0xFFF0F7FA, GREY = 0xFF80929C;
     /** PILL_V1: the colour of JARVIS now: red for the owner, blue in guest mode */
     static volatile int acc = 0xFFFF3B3B, acc2 = 0xFFFF8A80;

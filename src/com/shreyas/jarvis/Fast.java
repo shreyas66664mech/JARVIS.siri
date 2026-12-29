@@ -112,10 +112,44 @@ final class Fast {
         } catch (Exception e) { }
     }
 
+    /** loads a whole sentence before it is needed; Voice.speak() then finds it kept */
+    static void preload(Context c, String text, String key, String voice) throws Exception {
+        File f = kept(c, voice, text);
+        if (f.length() > 2000 || System.currentTimeMillis() < voiceRest) return;
+        HttpURLConnection con = ask(text, key, voice);
+        try (InputStream s = con.getInputStream()) {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            for (int n; (n = s.read(b)) > 0; ) all.write(b, 0, n);
+            if (all.size() > 2000) keep(f, all.toByteArray());
+        }
+    }
+
+    static volatile long voiceRest = 0;
+
+    static HttpURLConnection ask(String text, String key, String voice) throws Exception {
+        HttpURLConnection con = (HttpURLConnection) new URL("https://api.elevenlabs.io/v1/text-to-speech/" + voice + "/stream?output_format=pcm_22050").openConnection();
+        con.setRequestMethod("POST");
+        con.setConnectTimeout(3000);
+        con.setReadTimeout(4500);
+        con.setDoOutput(true);
+        con.setRequestProperty("xi-api-key", key);
+        con.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream o = con.getOutputStream()) { o.write(new JSONObject().put("text", text).put("model_id", "eleven_flash_v2_5").toString().getBytes(StandardCharsets.UTF_8)); }
+        int code = con.getResponseCode();
+        if (code != 200) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"status\"\\s*:\\s*\"([a-z_]{3,60})\"").matcher(Brain.read(con.getErrorStream()));
+            if (code == 401 || code == 402 || code == 403) voiceRest = System.currentTimeMillis() + 30 * 60000L;      // no credit left or the key is refused: the phone's own voice, without asking each time
+            throw new Exception("elevenlabs " + code + (m.find() ? " " + m.group(1) : ""));
+        }
+        return con;
+    }
+
     static final class Voice {
         volatile boolean stop = false;
         private AudioTrack track;
         private long frames = 0;
+        private int gaps = 0;
 
         synchronized void release() {
             stop = true;
@@ -140,28 +174,21 @@ final class Fast {
             boolean heard = false;
             HttpURLConnection con = null;
             try {
-                File f = text.length() <= 60 ? kept(c, voice, text) : null;
+                File f = kept(c, voice, text);
+                if (text.length() > 60 && f.length() <= 2000) f = null;      // long sentences are kept only when they were loaded ahead
                 ByteArrayOutputStream all = f == null ? null : new ByteArrayOutputStream();
                 InputStream in;
                 boolean old = f != null && f.length() > 2000;
                 if (old) { in = Files.newInputStream(f.toPath()); f.setLastModified(System.currentTimeMillis()); }
                 else {
-                    con = (HttpURLConnection) new URL("https://api.elevenlabs.io/v1/text-to-speech/" + voice + "/stream?output_format=pcm_22050").openConnection();
-                    con.setRequestMethod("POST");
-                    con.setConnectTimeout(3000);
-                    con.setReadTimeout(4500);
-                    con.setDoOutput(true);
-                    con.setRequestProperty("xi-api-key", key);
-                    con.setRequestProperty("Content-Type", "application/json");
-                    try (OutputStream o = con.getOutputStream()) { o.write(new JSONObject().put("text", text).put("model_id", "eleven_flash_v2_5").toString().getBytes(StandardCharsets.UTF_8)); }
-                    if (con.getResponseCode() != 200) { Brain.read(con.getErrorStream()); throw new Exception("elevenlabs " + con.getResponseCode()); }
+                    con = ask(text, key, voice);
                     in = con.getInputStream();
                 }
                 byte[] buf = new byte[4096];
-                byte[] first = new byte[HZ / 2];                    // a quarter of a second in hand, so that it does not stutter
+                byte[] first = new byte[HZ * 2 / 5 * 2];            // 0.4 seconds in hand; Tank refills it when the internet is slow for a moment
                 int have = 0, n;
                 AudioTrack t = null;
-                try (InputStream s = in) {
+                try (InputStream s = old ? in : new Tank(in)) {
                     while (!stop && have < first.length && (n = s.read(first, have, first.length - have)) > 0) have += n;
                     if (stop) return true;
                     if (have < 200) throw new Exception("elevenlabs sent nothing");
@@ -173,7 +200,18 @@ final class Fast {
                     write(t, first, have - odd);
                     if (all != null) all.write(first, 0, have);
                     byte left = odd == 1 ? first[have - 1] : 0;
-                    while (!stop && (n = s.read(buf, odd, buf.length - odd)) > 0) {
+                    while (!stop) {
+                        if (s instanceof Tank && ((Tank) s).empty()) {      // the voice would run dry and crackle: one clean, short pause instead
+                            long played;
+                            synchronized (this) { if (track == null) break; played = track.getPlaybackHeadPosition(); }
+                            if (frames - played < HZ / 8) {
+                                gaps++;
+                                synchronized (this) { if (track != null) track.pause(); }
+                                ((Tank) s).fill(HZ * 2 * 7 / 10, 4000);
+                                synchronized (this) { if (track != null && !stop) track.play(); }
+                            } else { Thread.sleep(15); continue; }
+                        }
+                        if ((n = s.read(buf, odd, buf.length - odd)) <= 0) break;
                         if (all != null) all.write(buf, odd, n);
                         if (odd == 1) buf[0] = left;
                         int len = n + odd;
@@ -192,6 +230,7 @@ final class Fast {
                     if (at >= frames - HZ / 6) break;
                     Thread.sleep(20);
                 }
+                if (gaps > 0) SessionService.tm("voice waited for the internet " + gaps + " times");
                 return true;
             } catch (Exception e) {
                 if (!stop) VoiceGate.log(c, "voice failed: " + e.getMessage());
@@ -209,6 +248,49 @@ final class Fast {
                 at += n; frames += n / 2;
             }
         }
+    }
+
+    /** reads the internet in its own thread, as fast as it comes; the player takes from here */
+    static final class Tank extends InputStream {
+        private final InputStream in;
+        private final ArrayDeque<byte[]> l = new ArrayDeque<>();
+        private int size = 0, at = 0;
+        private boolean end = false;
+        private java.io.IOException bad;
+
+        Tank(InputStream in) {
+            this.in = in;
+            new Thread(() -> {
+                try {
+                    byte[] b = new byte[8192];
+                    for (int n; (n = in.read(b)) > 0; ) synchronized (this) { if (end) return; l.add(java.util.Arrays.copyOf(b, n)); size += n; notifyAll(); }
+                } catch (java.io.IOException e) { synchronized (this) { bad = e; } }
+                synchronized (this) { end = true; notifyAll(); }
+            }, "jarvis-voice-load").start();
+        }
+
+        /** nothing here now, but more will come */
+        synchronized boolean empty() { return size == 0 && !end; }
+
+        synchronized void fill(int want, long ms) throws InterruptedException {
+            long until = System.currentTimeMillis() + ms;
+            for (long left; size < want && !end && (left = until - System.currentTimeMillis()) > 0; ) wait(left);
+        }
+
+        @Override public int read() { throw new UnsupportedOperationException(); }
+
+        @Override public synchronized int read(byte[] b, int off, int len) throws java.io.IOException {
+            while (size == 0 && !end) try { wait(); } catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
+            if (size == 0) { if (bad != null) throw bad; return -1; }
+            byte[] f = l.peek();
+            int n = Math.min(len, f.length - at);
+            System.arraycopy(f, at, b, off, n);
+            at += n; size -= n;
+            if (at == f.length) { l.poll(); at = 0; }
+            return n;
+        }
+
+        @Override public void close() throws java.io.IOException { synchronized (this) { end = true; } in.close(); }
     }
 
     /** is this about something that changes every day? "How are you today?" is not. */

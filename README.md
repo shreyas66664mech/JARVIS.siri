@@ -1,10 +1,10 @@
-# JARVIS.siri (version 1.12)
+# JARVIS.siri (version 1.13)
 
 Android voice assistant by Shreyas. The app is named **Assistant** on the home screen.
 
-**[⬇ Download JARVIS.apk (version 1.12, 130 MB)](https://github.com/shreyas66664mech/JARVIS.siri/releases/latest/download/JARVIS.apk)** and follow [the install steps](#how-to-install-jarvis-on-your-phone).
+**[⬇ Download JARVIS.apk (version 1.13, 130 MB)](https://github.com/shreyas66664mech/JARVIS.siri/releases/latest/download/JARVIS.apk)** and follow [the install steps](#how-to-install-jarvis-on-your-phone).
 
-There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.windows) (version 1.12). The two work together.
+There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.windows) (version 1.13). The two work together.
 
 ## What it can do
 **Every day**
@@ -30,6 +30,8 @@ There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.
 - **Calls people for you:** "Call my mother and tell her I will come late." JARVIS calls her on WhatsApp, says it is your AI assistant, gives your message, listens, and calls you back with the answer. If she does not pick up or cuts the call, it sends her your message on WhatsApp.
 - **Calls you** when a job on the laptop is finished: two times, 45 seconds each. If you do not pick up or press Decline, it writes to your own WhatsApp chat.
 - **Connect by scanning:** tap the settings icon, then **Connect laptop**, and scan the code that JARVIS shows on the laptop. The first phone becomes the owner; each code works once. Another phone, or JARVIS on a new computer, needs your **Allow** on this phone.
+- **They talk to each other:** "Discuss with my laptop if I should study now or later." Phone and laptop each think for themselves, Number Three gives the verdict, and you get a call with the result.
+- **Number Three:** when the laptop is guarded and somebody comes, it calls this phone.
 - "Tell my laptop to ...", "call my laptop", "show me my laptop's screen" (live screen and camera).
 
 The calls to other people are made by the laptop, because Android does not let an ordinary app speak inside a call. The laptop must be on and unlocked, linked with the phone, with WhatsApp Desktop signed in and VB-CABLE installed. Everything else works without a laptop.
@@ -37,11 +39,11 @@ The calls to other people are made by the laptop, because Android does not let a
 Please tell people that an AI assistant may call or text them for you.
 
 ## Privacy
-Your voice and face prints stay on your phone. The sound of your commands goes to the phone's speech recognizer (Google) to be turned into words. Your questions go to Google Gemini. The words on your screen go to Gemini only while JARVIS does a task with several steps, or when you ask about the screen. Replies go to ElevenLabs to be spoken.
+Your voice and face prints stay on your phone. The sound of your commands goes to the phone's speech recognizer (Google) to be turned into words. Your questions go to Google Gemini. The words on your screen go to Gemini only while JARVIS does a task with several steps, or when you ask about the screen. Replies go to ElevenLabs to be spoken; without it, the phone's own voice speaks. Messages to your laptop are locked with your own key and travel through the free relay ntfy.sh, with ntfy.adminforge.de as a spare.
 
 ## What is in this repository
 - `src/` and `res/`: the app source (Java) and resources (icons, layouts).
-- `AndroidManifest.xml`: app settings. Version name is 1.12.
+- `AndroidManifest.xml`: app settings. Version name is 1.13.
 - `build_apk.sh`: builds the APK without Gradle (aapt2, javac, d8, zipalign, apksigner).
 - `assets/speaker.onnx`: an open speaker model (WeSpeaker CAM++), used to check the owner's voice.
 - `assets/jarvis/`: the dashboard page, robot pets, and the open face models (OpenCV Zoo YuNet and SFace) for "learn my face". A face print stays only on the phone.

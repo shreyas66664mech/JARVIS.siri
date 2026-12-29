@@ -1,6 +1,6 @@
 # JARVIS phone app: the five agents
 
-Part of version 1.12. Everything runs inside the JARVIS app.
+Part of version 1.13. Everything runs inside the JARVIS app.
 
 ## How a sentence travels
 

@@ -36,6 +36,7 @@ public class Brain {
     /** what to say, and what to do after saying it */
     public static class Reply {
         String[] talk;                 // TALK_V1: {name, number, message}
+        String pc;                     // THREE_V113: an order for the laptop
         public String say;
         public Runnable act;          // runs on the main thread
         public boolean leaves;        // the action opens another app: close the panel afterwards
@@ -46,7 +47,7 @@ public class Brain {
         Reply(String s) { say = s; }
     }
 
-    static final String[] MODELS = {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.6-flash"};
+    static final String[] MODELS = {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash"};
     static final List<String[]> history = new ArrayList<>();    // last turns: {you, jarvis}
 
     final Context c;
@@ -242,6 +243,7 @@ public class Brain {
         if (m.contains("401") || m.contains("403") || m.contains("API key")) return "Gemini refused my key. Please check the key in the JARVIS app settings.";
         if (m.contains("429")) return "Gemini's free limit is reached for now. Try again in a minute.";
         if (m.startsWith("5") || m.equals("busy")) return "Gemini is busy right now. Try again in a minute.";
+        if (e instanceof java.net.SocketTimeoutException && !(e instanceof java.net.ConnectException)) return "The thinking service is very slow right now. Please say it again.";      // the owner's internet is fine
         return "I can't reach the internet right now. Please try again.";
     }
 
@@ -622,7 +624,7 @@ public class Brain {
         boolean live = Fast.live(heard);        // FAST_V1: "today" alone is no reason to search the web
         StringBuilder past = new StringBuilder();
         for (String[] h : history) past.append("Owner: ").append(h[0]).append("\nJARVIS: ").append(h[1]).append("\n");
-        String sys = "You are " + Names.bot + ", the owner's personal voice assistant on an Android phone (JARVIS app 1.12). " + (Names.custom() ? "The owner gave you the name " + Names.bot + "; Jarvis is your old name and also means you. " : "") + "The conversation stays open until the owner says go back " + Names.bot + ". "
+        String sys = "You are " + Names.bot + ", the owner's personal voice assistant on an Android phone (JARVIS app 1.13). " + (Names.custom() ? "The owner gave you the name " + Names.bot + "; Jarvis is your old name and also means you. " : "") + "The conversation stays open until the owner says go back " + Names.bot + ". "
                 + "The owner's name is " + name() + ". Be warm, quick and short: one or two spoken sentences, no lists, no markdown. "
                 + (kannada() ? "Reply in Kannada script. " : "Reply in the language the owner used (English or Kannada). ")
                 + "Return ONLY one JSON object: {\"action\":\"...\",\"target\":\"...\",\"message\":\"...\",\"reply\":\"...\"}. "

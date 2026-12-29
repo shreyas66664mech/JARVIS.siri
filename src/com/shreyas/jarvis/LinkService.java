@@ -52,6 +52,8 @@ import javax.crypto.spec.SecretKeySpec;
  *  Both sides share one secret key (given over the USB cable). Every message is locked with it (AES-GCM);
  *  the free relay ntfy.sh in the middle only sees locked text. */
 public class LinkService extends Service {
+    static final String SPARE = "https://ntfy.adminforge.de/";      // TWO_LINES: a second relay, allowed by the owner on 29 Dec 2026; "" = none
+    static volatile long full = 0;
     static final String RELAY = "https://ntfy.sh/", CH = "jarvis_link", CH_CALL = "jarvis_call", CH_MISS = "jarvis_missed";
     static volatile LinkService me;
 
@@ -67,7 +69,7 @@ public class LinkService extends Service {
     final ArrayDeque<String> seen = new ArrayDeque<>();
     volatile boolean run = false;
     volatile long lastLine = 0;
-    volatile HttpURLConnection con;
+    volatile HttpURLConnection con, con2;
     MediaPlayer ringer;
     ConnectivityManager.NetworkCallback net;
 
@@ -84,8 +86,8 @@ public class LinkService extends Service {
             if (k.length != 32) return "bad key";
             Files.write(file(c).toPath(), k);
             c.stopService(new Intent(c, LinkService.class));
-            VoiceGate.prefs(c).edit().remove("linkSince").apply();        // SCAN_V1: a new laptop, a new line
-            new Handler(Looper.getMainLooper()).postDelayed(() -> { VoiceGate.prefs(c).edit().remove("linkSince").apply(); start(c); }, 700);
+            VoiceGate.prefs(c).edit().remove("linkSince").remove("linkSince2").apply();        // SCAN_V1: a new laptop, a new line
+            new Handler(Looper.getMainLooper()).postDelayed(() -> { VoiceGate.prefs(c).edit().remove("linkSince").remove("linkSince2").apply(); start(c); }, 700);
             return "linked";
         } catch (Exception e) { return "bad key"; }
     }
@@ -194,7 +196,8 @@ public class LinkService extends Service {
         try { startForeground(31, n); } catch (Exception e) { android.util.Log.i("JLINK", "foreground: " + e); stopSelf(); return; }
         me = this;
         run = true;
-        new Thread(this::loop, "JLink").start();
+        new Thread(() -> loop(false), "JLink").start();
+        if (!SPARE.isEmpty()) new Thread(() -> loop(true), "JLink2").start();
         try {
             net = new ConnectivityManager.NetworkCallback() { @Override public void onAvailable(Network x) { retry(); } };
             getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(net);
@@ -227,22 +230,24 @@ public class LinkService extends Service {
     }
 
     void retry() {
-        final HttpURLConnection x = con;
+        final HttpURLConnection x = con, x2 = con2;
+        if (x2 != null) new Thread(x2::disconnect).start();
         if (x != null) new Thread(x::disconnect).start();
         synchronized (nap) { nap.notifyAll(); }
     }
 
-    void loop() {
+    void loop(boolean two) {
+        final String mark = two ? "linkSince2" : "linkSince";
         SharedPreferences p = VoiceGate.prefs(this);
         long wait = 2000;
         while (run) {
             byte[] k = key(this);
             if (k == null) { h.post(this::stopSelf); return; }
             try {
-                String since = p.getString("linkSince", "");
+                String since = p.getString(mark, "");
                 if (since.isEmpty()) since = "" + System.currentTimeMillis() / 1000;
-                HttpURLConnection x = (HttpURLConnection) new URL(RELAY + topic(k, "pc") + "/json?since=" + since).openConnection();
-                con = x;
+                HttpURLConnection x = (HttpURLConnection) new URL((two ? SPARE : RELAY) + topic(k, "pc") + "/json?since=" + since).openConnection();
+                if (two) con2 = x; else con = x;
                 x.setConnectTimeout(15000);
                 x.setReadTimeout(100000);               // the relay gives a sign of life every 45 seconds
                 x.setRequestProperty("Accept-Encoding", "identity");
@@ -256,23 +261,25 @@ public class LinkService extends Service {
                         if (l.isEmpty()) continue;
                         JSONObject e = new JSONObject(l);
                         if (!"message".equals(e.optString("event"))) {
-                            if (p.getString("linkSince", "").isEmpty()) p.edit().putString("linkSince", "" + e.optLong("time")).apply();
+                            if (p.getString(mark, "").isEmpty()) p.edit().putString(mark, "" + e.optLong("time")).apply();
                             continue;
                         }
-                        p.edit().putString("linkSince", e.getString("id")).apply();
+                        p.edit().putString(mark, e.getString("id")).apply();
                         JSONObject m;
                         try { m = unlock(k, "pc", e.optString("message")); } catch (Exception bad) { continue; }     // not from our laptop
                         String id = m.optString("m");
-                        if (seen.contains(id)) continue;
-                        seen.add(id);
-                        if (seen.size() > 300) seen.poll();
+                        synchronized (seen) {
+                            if (seen.contains(id)) continue;
+                            seen.add(id);
+                            if (seen.size() > 300) seen.poll();
+                        }
                         PowerManager.WakeLock w = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jarvis:link");
                         w.acquire(20000);
                         h.post(() -> got(m));
                     }
                 }
             } catch (Exception e) { android.util.Log.i("JLINK", "line: " + e.getClass().getSimpleName()); }
-            finally { HttpURLConnection x = con; con = null; if (x != null) x.disconnect(); }
+            finally { HttpURLConnection x = two ? con2 : con; if (two) con2 = null; else con = null; if (x != null) x.disconnect(); }
             if (!run) return;
             synchronized (nap) { try { nap.wait(wait); } catch (InterruptedException e) { } }
             wait = Math.min(120000, wait * 2);
@@ -292,7 +299,8 @@ public class LinkService extends Service {
                     if (words != null) o.put("text", words);
                     if (who != null) o.put("to", who[0]).put("num", who[1]);
                     if (kind.equals("dial")) { o.put("d", door); if ("?".equals(order)) o.put("q", 1); }
-                    HttpURLConnection x = (HttpURLConnection) new URL(RELAY + topic(k, "ph")).openConnection();
+                    boolean two = !SPARE.isEmpty() && (System.currentTimeMillis() < full || i % 2 == 1);
+                    HttpURLConnection x = (HttpURLConnection) new URL((two ? SPARE : RELAY) + topic(k, "ph")).openConnection();
                     x.setRequestMethod("POST");
                     x.setConnectTimeout(8000);
                     x.setReadTimeout(8000);
@@ -302,6 +310,7 @@ public class LinkService extends Service {
                     int code = x.getResponseCode();
                     Brain.read(code < 400 ? x.getInputStream() : x.getErrorStream());
                     if (code == 200) return;
+                    if (code == 429 && !two) { full = System.currentTimeMillis() + 3600000L; if (SPARE.isEmpty()) { LinkService s = me; if (s != null && !knock.isEmpty()) s.h.post(s.noDoor); return; } }
                 } catch (Exception e) { }
                 Ear.sleep(i == 0 ? 200 : 1500 * i);
             }
@@ -342,6 +351,7 @@ public class LinkService extends Service {
                 + "It comes from speech recognition, so words may be slightly wrong; it may be English, Kannada or a mix. Return ONLY {\"for\":\"laptop|phone\",\"kind\":\"order|talk|status|pair\",\"order\":\"\"}. "
                 + "for=laptop only when something must be done, looked up or answered ON the owner's own laptop (also called computer, PC, system, desktop), or the owner wants to be connected with it. "
                 + "kind=order: a piece of work; put it in \"order\" as a clear English command WITHOUT mentioning the laptop, but keep every detail, names, numbers and wishes such as call me when it is done. If the laptop itself is the object (shut down my laptop) write: shut down the computer. "
+                + "Two special orders: when you and the laptop shall talk, debate or decide something together, order = \"discuss with my phone about TOPIC\"; when the laptop shall be guarded or watched while the owner is away, order = \"Number Three, guard my laptop\", and to end that \"Number Three, stop\". "
                 + "kind=talk: the owner wants to be connected or to speak with the laptop. kind=status: the owner asks if the laptop is on, awake or reachable. "
                 + "kind=pair: the owner wants to set up the link between this phone and a laptop (pair them, join them, use a new laptop, scan the code on its screen); for=laptop then too. "
                 + "for=phone for everything else: questions about laptops or computers in general, buying one, the phone's own system settings, or calling or messaging a person (tell mom I am on my laptop).";
@@ -356,7 +366,7 @@ public class LinkService extends Service {
     }
 
     /** true = this sentence is for the laptop and is taken care of */
-    static boolean dial(SessionService s, String heard, boolean owner) { return dial(s, heard, owner, order(heard)); }
+    static boolean dial(SessionService s, String heard, boolean owner) { String d = Duo.order(heard); return dial(s, heard, owner, d != null ? d : order(heard)); }      // THREE_V113
 
     /** TALK_V1: {name, number, message}: the laptop phones that person on WhatsApp and calls this phone back */
     static volatile String[] to = null;
@@ -400,11 +410,12 @@ public class LinkService extends Service {
         k.h.removeCallbacks(k.knockMore);
         k.h.postDelayed(k.knockMore, 5000);
         k.h.postDelayed(k.knockMore, 12000);
-        k.h.postDelayed(k.noDoor, 24000);
+        k.h.postDelayed(k.knockMore, 21000);                 // THREE_FIX: JARVIS on the laptop may just be starting
+        k.h.postDelayed(k.noDoor, 34000);
         return true;
     }
 
-    final Runnable noDoor = () -> { if (knock.isEmpty()) return; knock = ""; SessionService s = SessionService.me; if (s != null) s.say("I knocked three times, but your laptop does not answer. Please check that it is awake and has internet, then say it again."); };
+    final Runnable noDoor = () -> { if (knock.isEmpty()) return; knock = ""; SessionService s = SessionService.me; if (s != null && System.currentTimeMillis() < full && SPARE.isEmpty()) { s.say("The free message line to the laptop is used up for today. It works again tomorrow morning."); return; } if (s != null) s.say("I knocked four times, but your laptop does not answer. Please check that it is awake and has internet, then say it again."); };
 
     /** FAST_V1: a knock can get lost, or JARVIS is just starting there: knock again before giving up */
     final Runnable knockMore = new Runnable() {
@@ -479,6 +490,7 @@ public class LinkService extends Service {
         if (k.equals("up")) { open(m); return; }
         if (k.equals("wake") || k.equals("shut")) { waking(m); return; }
         if (k.equals("linked")) { settled = true; before(this).delete(); ScanActivity.linked(m.optString("name")); return; }        // SCAN_V1
+        if (k.equals("duo")) { Duo.got(this, m); return; }                                     // THREE_V113
         if (k.equals("ask")) { LinkJoin.ask(this, m); return; }                                // OWNERLINK_V1: may this phone or computer in?
         long age = System.currentTimeMillis() - m.optLong("t");
         android.util.Log.i("JLINK", "got " + k + ", " + age + " ms old");

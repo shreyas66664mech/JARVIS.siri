@@ -492,7 +492,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             h.post(() -> toPanel(t));
             return "yes";
         }
-        @JavascriptInterface public String version() { return "1.12"; }
+        @JavascriptInterface public String version() { return "1.13"; }
         @JavascriptInterface public String voiceName() { return niceName(enVoice); }
         @JavascriptInterface public String nextVoice() {
             if (!ttsReady) return "";

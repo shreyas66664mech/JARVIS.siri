@@ -166,6 +166,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     void finishSession(boolean quiet) {
         if (ending) return;
         ending = true;
+        Duo.stopped(this);                       // THREE_V113
         if (LinkService.live()) { LinkService.over(this); CallActivity.shut(); }        // CALL_V1
         Agent.stop();
         if (quiet) { turn++; stopPlayer(); }     // turn: an answer that is still being loaded is not spoken any more
@@ -227,6 +228,11 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
                 if (v.getName().equals(want)) { pick = v; break; }
                 if (pick == null && nm.startsWith("en-in-x-ena") && !v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) pick = v;
             }
+            if (pick != null && pick.isNetworkConnectionRequired()) {      // VOICE_FIX: the same voice, stored on the phone: no gaps when the internet is slow
+                String base = pick.getName().replaceAll("-(network|server)$", "");
+                for (Voice v : tts.getVoices()) if (v.getName().startsWith(base) && !v.isNetworkConnectionRequired() && !v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) { pick = v; break; }
+            }
+            if (pick != null) tm("phone voice " + pick.getName());
             if (pick != null) tts.setVoice(pick); else tts.setLanguage(new Locale("en", "IN"));
         } catch (Exception e) { }
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -298,7 +304,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         setMode(3);
         {   // V8eleven: ElevenLabs voice when a key is saved
             String ek = prefs.getString("elKey", "");
-            if (!ek.isEmpty() && text != null && !text.isEmpty() && Net.online(this)) {      // ROUTER_V1: offline = the phone's own voice at once
+            if (!ek.isEmpty() && text != null && !text.isEmpty() && System.currentTimeMillis() > Fast.voiceRest && Net.online(this)) {      // ROUTER_V1: offline = the phone's own voice at once
                 speakEleven(text, ++turn, ek, prefs.getString("elVoice", FEMALE_VOICE));
                 return;
             }
@@ -324,6 +330,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         Runnable r = afterSay;
         afterSay = null;
         if (r != null) try { r.run(); } catch (Exception e) { }
+        if (Duo.on() && !endAfterSpeech) { setMode(2); return; }        // THREE_V113: now the laptop speaks
         if (pendingLeave != null) doLeave(pendingLeave);
         if (endAfterSpeech) { finishSession(false); return; }
         busy = false;
@@ -833,6 +840,10 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     void answer(Brain.Reply r) {
         if (ending) return;
         lastCard = r.card == null ? "" : r.card;
+        if (r.pc != null) {                 // THREE_V113: in free words, for the laptop
+            if (!LinkService.dial(this, lastHeard.replaceAll("[“”]", ""), brain.byOwner, r.pc)) { busy = false; againLater(400); }
+            return;
+        }
         if (r.talk != null) {               // TALK_V1
             if (!LinkService.talk(this, lastHeard.replaceAll("[“”]", ""), brain.byOwner, r.talk)) { busy = false; againLater(400); }
             return;

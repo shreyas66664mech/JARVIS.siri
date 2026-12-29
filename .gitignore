@@ -8,3 +8,5 @@ owner_voice.npy
 backups/
 libs/sherpa/jniLibs/
 libs/ort*/
+
+guard/
