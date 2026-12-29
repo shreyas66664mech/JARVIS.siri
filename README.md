@@ -8,7 +8,7 @@ There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.
 
 ## What it can do
 **Every day**
-- Works over any app: say "Hey Jarvis". The ball jumps through a circle of light and a small bar opens at the top. Tap the bar for the big panel, swipe it up to close JARVIS, or hold it, drag it down and drop it on the ✕. Female or male voice.
+- Works over any app: say "Hey Jarvis". The ball jumps through a circle of light and a small black pill opens round the camera, so the screen stays free. Its three lines are red for the owner and blue in guest mode. Tap the pill for the big panel, swipe it up to close JARVIS, or hold it, drag it down and drop it on the ✕. Female or male voice.
 - When JARVIS explains something, the bar grows into a picture card with the steps.
 - Your own names: tap the small settings icon in the dashboard. Name it Ultron and say "Hey Ultron". "Hey Jarvis" always works too.
 - Opens apps, sends WhatsApp messages, calls people, sets alarms and reminders, plays YouTube and skips ads.

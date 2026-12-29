@@ -112,6 +112,9 @@ public class Brain {
             return r;
         }
         String l = raw.replaceAll("^(hey |hi |hello |ok |okay )?jarvis[ ,.]*", "").trim();
+        // FAST_V1: "open contacts, check if Ravi is there and call him" is simply a call. Going through the contacts app step by step took half a minute.
+        String person = contactCall(l);
+        if (person != null) return call(person);
         if (l.isEmpty()) return new Reply("Yes, " + name() + "?");
         Reply r = voice(l);
         String[] nm = r == null ? Names.order(t) : null;            // NAMES_V1: "call me Tony", "your name is Ultron now"
@@ -200,6 +203,16 @@ public class Brain {
     static final String DO = "open|launch|search|find|play|tap|click|press|select|choose|type|write|send|message|scroll|go|turn|switch|show|read|like|comment|follow|add|book|order|set|change|check|tell|copy|save|download|call";
 
     /** "open amazon and search for shoes": more than one step */
+    static String contactCall(String l) {
+        Matcher m = Pattern.compile("(?:(?:please|now|can you|could you) )*(?:open|go to|check|look in|search|search in) (?:the |my )?(?:contacts?|contact list|phone ?book)(?: app| list)?(?: and| then|,)* (.+)").matcher(l);
+        if (!m.matches()) return null;
+        String rest = m.group(1).replaceAll("( please| now| for me)+$", "").trim();
+        Matcher d = Pattern.compile("(?:call|phone|ring|dial)(?: to)? (?!him$|her$|them$|it$|that\\b|this\\b)([\\p{L}\\p{M}0-9 ]{2,40})").matcher(rest);
+        if (d.matches() && !d.group(1).matches(".*\\b(and|then|tell|say|on whatsapp)\\b.*")) return d.group(1).trim();
+        Matcher w = Pattern.compile("(?:check if|see if|look if|find|search for|search|look for|check for|check)(?: there is| the)? ([\\p{L}\\p{M}0-9 ]{2,40}?)(?: is)?(?: there| in it| in there| exists)?,? (?:and|then)(?: then)? (?:call|phone|ring|dial)(?: to)? (?:him|her|them|that number|it)").matcher(rest);
+        return w.matches() ? w.group(1).trim() : null;
+    }
+
     static boolean multi(String l) {
         if (l.matches("(do this|do it for me|do this for me|task) .+")) return true;
         if (l.matches("(send|tell|message|whatsapp|text|sms|remind|add|what|what's|whats|how|who|why|when|where|is|are|should|learn|forget|write|google|wake) .*")) return false;
@@ -606,8 +619,7 @@ public class Brain {
         SessionService.tm("gemini start");
         if (key().isEmpty())
             return new Reply("I need your Gemini key first. Open the JARVIS app, tap Settings, and add your key.");
-        boolean live = heard.toLowerCase(Locale.ROOT).matches(".*(weather|news|today|tonight|tomorrow|latest|score|price|rate|stock|match|temperature|good morning|briefing|ಹವಾಮಾನ|ಸುದ್ದಿ).*")
-                && !heard.toLowerCase(Locale.ROOT).matches(".*\\b(call|phone|ring|dial|send|message|text|whatsapp)\\b (up |to |my |a )*(?!price|rate|stock)\\p{L}+.*");      // an order about a person is no web search
+        boolean live = Fast.live(heard);        // FAST_V1: "today" alone is no reason to search the web
         StringBuilder past = new StringBuilder();
         for (String[] h : history) past.append("Owner: ").append(h[0]).append("\nJARVIS: ").append(h[1]).append("\n");
         String sys = "You are " + Names.bot + ", the owner's personal voice assistant on an Android phone (JARVIS app 1.12). " + (Names.custom() ? "The owner gave you the name " + Names.bot + "; Jarvis is your old name and also means you. " : "") + "The conversation stays open until the owner says go back " + Names.bot + ". "
@@ -662,6 +674,10 @@ public class Brain {
         String act = j.optString("action", "answer");
         // V311b: open a settings page only when the owner actually asked about settings
         if (act.equals("settings") && !heard.toLowerCase(Locale.ROOT).matches(".*(setting|battery|wi-?fi|bluetooth|display|brightness|sound|location|gps|hotspot|internet|apps?).*")) act = "answer";
+        // FAST_V1: a plain question was already answered in the reply; thinking about it again cost seven seconds
+        if (act.equals("think") && heard.split("\\s+").length <= 9 && clean(j.optString("reply", "")).length() >= 25
+                && heard.toLowerCase(Locale.ROOT).matches("(hey |ok |okay |jarvis |please )*(who|whose|what|when|where|which|how (far|old|tall|big|many|much|long|high|deep|fast))\\b.*")
+                && !clean(j.optString("reply", "")).toLowerCase(Locale.ROOT).matches("(let me|give me|one moment|i will|i'll|okay|sure).*")) act = "answer";
         Reply ag = Router.byMeaning(this, act, j.optString("target", ""), j.optString("message", ""), heard);      // ROUTER_V1: the same agents, in free words
         if (ag != null) return ag;
         return act(act, j.optString("target", ""), j.optString("message", ""), clean(j.optString("reply", "")));
@@ -670,46 +686,42 @@ public class Brain {
     String ask(String prompt, String system, boolean search) throws Exception { return ask(prompt, system, search, MODELS, search ? 12000 : 6000, 400, 0.6); }
 
     String ask(String prompt, String system, boolean search, String[] models, int readMs, int maxTokens, double temp) throws Exception {
-        Exception last = new Exception("busy");
-        for (String model : models) {
-            SessionService.tm("model " + model);
-            HttpURLConnection con = null;
-            try {
-                JSONObject body = new JSONObject();
-                body.put("contents", new JSONArray().put(new JSONObject().put("role", "user")
-                        .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))));
-                body.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", system))));
-                JSONObject gen = new JSONObject().put("temperature", temp).put("maxOutputTokens", maxTokens);   // V8fast: short, quick replies
-                if (search) body.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
-                else gen.put("responseMimeType", "application/json");
-                body.put("generationConfig", gen);
-                con = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent").openConnection();
-                con.setRequestMethod("POST");
-                con.setConnectTimeout(3000);   // V8fast: skip a slow model quickly
-                con.setReadTimeout(readMs);
-                con.setDoOutput(true);
-                con.setRequestProperty("Content-Type", "application/json");
-                con.setRequestProperty("x-goog-api-key", key());
-                try (OutputStream o = con.getOutputStream()) { o.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
-                int code = con.getResponseCode();
-                SessionService.tm("http " + code);
-                String resp = read(code < 400 ? con.getInputStream() : con.getErrorStream());
-                if (code == 200) {
-                    JSONArray parts = new JSONObject(resp).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts");
-                    StringBuilder sb = new StringBuilder();
-                    for (int i = 0; i < parts.length(); i++) sb.append(parts.getJSONObject(i).optString("text", ""));
-                    return sb.toString();
-                }
-                last = new Exception(code + " " + resp);
-                if (code == 401 || code == 403) throw last;       // 429: the next model has its own free limit
-                if (code == 400 && resp.contains("API key")) throw last;
-            } catch (java.net.SocketTimeoutException e) {
-                last = e;                                  // slow model: try the next one
-            } finally {
-                if (con != null) con.disconnect();
-            }
-        }
-        throw last;
+        if (search) return Fast.race(models, 9000, 12000, 16000, m -> one(m, prompt, system, true, readMs, maxTokens, temp));
+        return Fast.race(models, 1300, 3500, Math.max(12000, readMs + 6000), m -> one(m, prompt, system, false, Math.max(readMs, 9000), maxTokens, temp));      // FAST_V1
+    }
+
+    static final java.util.Set<String> noMinimal = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** one question to one model */
+    String one(String model, String prompt, String system, boolean search, int readMs, int maxTokens, double temp) throws Exception {
+        boolean quick = !search && !noMinimal.contains(model);
+        SessionService.tm("model " + model);
+        JSONObject body = new JSONObject();
+        body.put("contents", new JSONArray().put(new JSONObject().put("role", "user")
+                .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)))));
+        body.put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", system))));
+        JSONObject gen = new JSONObject().put("temperature", temp).put("maxOutputTokens", maxTokens);   // V8fast: short, quick replies
+        if (search) body.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
+        else gen.put("responseMimeType", "application/json");
+        if (quick) gen.put("thinkingConfig", new JSONObject().put("thinkingLevel", "minimal"));
+        body.put("generationConfig", gen);
+        HttpURLConnection con = (HttpURLConnection) new URL("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent").openConnection();
+        con.setRequestMethod("POST");
+        con.setConnectTimeout(4000);
+        con.setReadTimeout(readMs);
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", "application/json");
+        con.setRequestProperty("x-goog-api-key", key());
+        try (OutputStream o = con.getOutputStream()) { o.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+        int code = con.getResponseCode();
+        SessionService.tm("http " + code);
+        String resp = read(code < 400 ? con.getInputStream() : con.getErrorStream());      // read to the end and not closed by force: the line is used again
+        if (code == 400 && quick && !resp.contains("API key")) { noMinimal.add(model); return one(model, prompt, system, false, readMs, maxTokens, temp); }
+        if (code != 200) throw new Exception(code + " " + resp);
+        JSONArray parts = new JSONObject(resp).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length(); i++) if (!parts.getJSONObject(i).optBoolean("thought")) sb.append(parts.getJSONObject(i).optString("text", ""));
+        return sb.toString();
     }
 
     static String read(InputStream in) throws Exception {

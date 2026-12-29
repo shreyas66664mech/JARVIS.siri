@@ -336,7 +336,7 @@ public class AssistActivity extends Activity implements SessionService.Ui {
             p.setColor(color);
             p.setAlpha((int) (80 + 175 * lvl));
             cv.drawRoundRect(cx - span / 2, 0, cx + span / 2, hh, hh / 2, hh / 2, p);
-            postInvalidateOnAnimation();
+            postInvalidateDelayed(mode == 0 ? 400 : 33);        // FAST_V1
         }
     }
 
@@ -368,7 +368,7 @@ public class AssistActivity extends Activity implements SessionService.Ui {
             float br = r + grow * 0.5f;
             p.setStyle(Paint.Style.FILL);
             OrbDraw.draw(cv, p, cx, cy, br, t, shown, mode);
-            postInvalidateOnAnimation();
+            postInvalidateDelayed(mode == 0 ? 90 : 25);        // FAST_V1
         }
     }
 

@@ -285,6 +285,7 @@ public class LinkService extends Service {
         final byte[] k = key(c);
         if (k == null) return;
         new Thread(() -> {
+            String body = null;              // FAST_V1: locked once (a message that arrives twice is known), and the line stays open
             for (int i = 0; i < 4; i++) {
                 try {
                     JSONObject o = new JSONObject().put("k", kind).put("c", id);
@@ -297,12 +298,12 @@ public class LinkService extends Service {
                     x.setReadTimeout(8000);
                     x.setDoOutput(true);
                     x.setRequestProperty("User-Agent", "JarvisAssistant/1.0");
-                    try (OutputStream out = x.getOutputStream()) { out.write(lock(k, "ph", o).getBytes(StandardCharsets.UTF_8)); }
+                    try (OutputStream out = x.getOutputStream()) { if (body == null) body = lock(k, "ph", o); out.write(body.getBytes(StandardCharsets.UTF_8)); }
                     int code = x.getResponseCode();
-                    x.disconnect();
+                    Brain.read(code < 400 ? x.getInputStream() : x.getErrorStream());
                     if (code == 200) return;
                 } catch (Exception e) { }
-                Ear.sleep(1500 * (i + 1));
+                Ear.sleep(i == 0 ? 200 : 1500 * i);
             }
         }).start();
     }
@@ -396,11 +397,24 @@ public class LinkService extends Service {
         k.h.removeCallbacks(k.noDoor);
         k.h.removeCallbacks(k.again);
         k.wakeUntil = 0;
-        k.h.postDelayed(k.noDoor, 14000);
+        k.h.removeCallbacks(k.knockMore);
+        k.h.postDelayed(k.knockMore, 5000);
+        k.h.postDelayed(k.knockMore, 12000);
+        k.h.postDelayed(k.noDoor, 24000);
         return true;
     }
 
-    final Runnable noDoor = () -> { if (knock.isEmpty()) return; knock = ""; SessionService s = SessionService.me; if (s != null) s.say("Your laptop is not answering. It must be on and awake, with internet, and the JARVIS pet must be on its screen."); };
+    final Runnable noDoor = () -> { if (knock.isEmpty()) return; knock = ""; SessionService s = SessionService.me; if (s != null) s.say("I knocked three times, but your laptop does not answer. Please check that it is awake and has internet, then say it again."); };
+
+    /** FAST_V1: a knock can get lost, or JARVIS is just starting there: knock again before giving up */
+    final Runnable knockMore = new Runnable() {
+        @Override public void run() {
+            SessionService s = SessionService.me;
+            if (knock.isEmpty() || s == null || state != 0 || wakeUntil != 0) return;
+            s.lastVoice = System.currentTimeMillis();
+            send(LinkService.this, "dial", null);
+        }
+    };
 
     /** WAKE: JARVIS was closed on the laptop. Its desktop pet starts it now; knock again until it opens. */
     long wakeUntil = 0;

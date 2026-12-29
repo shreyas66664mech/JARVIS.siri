@@ -9,6 +9,8 @@ import android.graphics.Shader;
 /** V8dots: the glowing dotted sphere (like the reference). Dots form a sphere, ripple with the voice frequency, and turn slowly. */
 final class OrbDraw {
     static final int N = 900;
+    static final int DEEP = 6, WIDE = 10;
+    static final ThreadLocal<float[][]> PTS = ThreadLocal.withInitial(() -> { float[][] f = new float[DEEP * WIDE][]; for (int i = 0; i < f.length; i++) f[i] = new float[64]; return f; });
     static final float[] X = new float[N], Y = new float[N], Z = new float[N];
     static {
         double ga = Math.PI * (3 - Math.sqrt(5));
@@ -47,6 +49,8 @@ final class OrbDraw {
         float cxA = (float) Math.cos(ax), sxA = (float) Math.sin(ax);
         int blue = 0xFF2A6BFF, magenta = 0xFFB03CFF, red = 0xFFFF3A5C, light = 0xFF8FE0FF;
 
+        final float[][] pts = PTS.get();
+        final int[] cnt = new int[DEEP * WIDE];
         for (int i = 0; i < N; i++) {
             float x = X[i], y = Y[i], z = Z[i];
             float wave = (float) (Math.sin(y * 7 + t * speed) * Math.cos(x * 5 - t * 4));
@@ -56,11 +60,25 @@ final class OrbDraw {
             float px = cx + x1 * R * rad, py = cy + y1 * R * rad;
             float depth = (z2 + 1) / 2;                  // 0 far side .. 1 near side
             float s = (x1 + 1) / 2;                      // left blue .. right red
+            int g = Math.min(DEEP - 1, Math.max(0, (int) (depth * DEEP))) * WIDE + Math.min(WIDE - 1, Math.max(0, (int) (s * WIDE)));
+            float[] a = pts[g];
+            int n = cnt[g];
+            if (n + 2 > a.length) pts[g] = a = java.util.Arrays.copyOf(a, a.length * 2);
+            a[n] = px; a[n + 1] = py;
+            cnt[g] = n + 2;
+        }
+        // FAST_V1: dots of the same colour and size are painted together: 900 single circles kept the phone busy all the time
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (int g = 0; g < cnt.length; g++) {
+            if (cnt[g] == 0) continue;
+            float depth = (g / WIDE + 0.5f) / DEEP, s = (g % WIDE + 0.5f) / WIDE;
             int col = s < 0.5f ? mix(blue, magenta, s * 2) : mix(magenta, red, (s - 0.5f) * 2);
             col = mix(col, light, depth * 0.35f);
-            int alpha = (int) (70 + 185 * depth);
-            p.setColor(Color.argb(alpha, Color.red(col), Color.green(col), Color.blue(col)));
-            cv.drawCircle(px, py, R * (0.010f + 0.012f * depth) * (1 + amp), p);
+            p.setColor(Color.argb((int) (70 + 185 * depth), Color.red(col), Color.green(col), Color.blue(col)));
+            p.setStrokeWidth(2 * R * (0.010f + 0.012f * depth) * (1 + amp));
+            cv.drawPoints(pts[g], 0, cnt[g], p);
         }
+        p.setStyle(Paint.Style.FILL);
     }
 }

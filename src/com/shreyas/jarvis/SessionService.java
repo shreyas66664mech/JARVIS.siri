@@ -242,54 +242,23 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     /** V8eleven: the two ElevenLabs voices (female, male) */
     static final String FEMALE_VOICE = "hpp4J3VqNfWAUOO0d1Us", MALE_VOICE = "bIHbv24MWmeRgasZH58o";
 
-    /** V8eleven: speak with ElevenLabs: fetch the audio, then play it */
+    /** V8eleven, FAST_V1: the ElevenLabs voice is heard while it is still loading */
     void speakEleven(String text, int my, String key, String vid) {
+        final Fast.Voice v = new Fast.Voice();
+        player = v;
         new Thread(() -> {
-            try {
-                java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URL("https://api.elevenlabs.io/v1/text-to-speech/" + vid).openConnection();
-                con.setRequestMethod("POST");
-                con.setConnectTimeout(4000);
-                con.setReadTimeout(7000);
-                con.setDoOutput(true);
-                con.setRequestProperty("xi-api-key", key);
-                con.setRequestProperty("Content-Type", "application/json");
-                con.setRequestProperty("Accept", "audio/mpeg");
-                org.json.JSONObject b = new org.json.JSONObject().put("text", text).put("model_id", "eleven_turbo_v2_5");
-                try (java.io.OutputStream o = con.getOutputStream()) { o.write(b.toString().getBytes("UTF-8")); }
-                if (con.getResponseCode() != 200) throw new Exception("elevenlabs " + con.getResponseCode());
-                java.io.File f = new java.io.File(getCacheDir(), "jv" + my + ".mp3");
-                try (java.io.InputStream in = con.getInputStream(); java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
-                    byte[] buf = new byte[8192]; int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                }
-                h.post(() -> playMp3(f, my));
-            } catch (Exception e) {
-                VoiceGate.log(this, "voice failed: " + e.getMessage());
-                h.post(() -> { if (turn == my) speakPhone(text); });
-            }
-        }).start();
+            final boolean ok = v.speak(this, text, key, vid);
+            h.post(() -> {
+                if (player == v) player = null;
+                v.release();
+                if (turn != my) return;          // something newer is being said
+                if (ok) afterSpeaking(); else speakPhone(text);
+            });
+        }, "jarvis-voice").start();
     }
 
-    android.media.MediaPlayer player;
-    void stopPlayer() { android.media.MediaPlayer m = player; player = null; if (m != null) try { m.release(); } catch (Exception e) { } }
-
-    void playMp3(java.io.File f, int my) {
-        if (turn != my) { f.delete(); return; }          // something newer is being said
-        stopPlayer();
-        try {
-            final android.media.MediaPlayer mp = new android.media.MediaPlayer();
-            player = mp;
-            mp.setAudioAttributes(new android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
-            mp.setDataSource(f.getAbsolutePath());
-            mp.prepare();
-            mp.setOnCompletionListener(m -> { if (player == mp) player = null; m.release(); f.delete(); h.post(() -> { if (turn == my) afterSpeaking(); }); });
-            mp.start();
-        } catch (Exception e) {
-            h.post(() -> { if (turn == my) afterSpeaking(); });
-        }
-    }
+    volatile Fast.Voice player;
+    void stopPlayer() { Fast.Voice m = player; player = null; if (m != null) { m.stop = true; new Thread(m::release).start(); } }
 
     /** V8voice: installed English voices, sorted by name */
     java.util.List<Voice> enVoices() {
@@ -414,6 +383,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     }
 
     @Override public void speechStarted() {
+        Fast.warm(this);        // FAST_V1
         if (own()) {
             dropSaid();
             Said s = new Said();
@@ -1086,7 +1056,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
             float R = r + pulse;
             p.setStyle(Paint.Style.FILL);
             drawGlass(cv, cx, cy, R);
-            postInvalidateOnAnimation();
+            postInvalidateDelayed(mode == 0 ? 90 : 25);        // FAST_V1: a calm picture leaves the phone free for the answer
         }
     }
 

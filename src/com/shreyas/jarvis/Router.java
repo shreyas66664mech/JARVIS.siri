@@ -24,7 +24,7 @@ final class Router {
 
     /** more actions for the quick model, so that any wording reaches the same agents (it is told what they are for, not which words to expect) */
     static final String ACTIONS = "look (target = the question; whenever the owner wants something in front of the phone's camera seen, read or explained), "
-            + "think (target = the whole task; hard questions, plans, code, comparisons, research: anything a quick answer would do badly), "
+            + "think (target = the whole task; hard questions, plans, code, comparisons, research: anything a quick answer would do badly; NOT for a plain question about a person, book, place, number or word: that is answer), "
             + "facts (target = weather in a place, or a news topic; when you would need today's information), "
             + "remember (message = one fact about the owner, as the owner says it with 'my' or 'i'; when the owner tells something worth keeping), "
             + "save_place (target home|office|college|school|gym|city, message = its address or name), "

@@ -35,10 +35,14 @@ import java.util.Random;
 
 /** BAR_V112: "Hey Jarvis": the round JARVIS ball jumps through a circle of orange light, three lines of light fly to the
  *  top of the screen and the small black bar opens there. While JARVIS explains something the bar grows into a card.
- *  Tap the bar = the big panel. Swipe it up = close JARVIS. After a while without words it becomes a tiny pill. */
+ *  Tap the bar = the big panel. Swipe it up = close JARVIS.
+ *  PILL_V1: it is a small pill round the camera: red for the owner, blue in guest mode. */
 final class TopBar {
     static final String VERSION = "1.12";
-    static final int CYAN = 0xFF22D3EE, CYAN2 = 0xFF7DECFA, WHITE = 0xFFF0F7FA, GREY = 0xFF80929C;
+    static final int WHITE = 0xFFF0F7FA, GREY = 0xFF80929C;
+    /** PILL_V1: the colour of JARVIS now: red for the owner, blue in guest mode */
+    static volatile int acc = 0xFFFF3B3B, acc2 = 0xFFFF8A80;
+    static void tint(Context c) { int n = Brain.color(c); if (n != acc) { acc = n; acc2 = AssistActivity.blend(n, 0xFFFFFFFF, 0.38f); } }
     static final Handler h = new Handler(Looper.getMainLooper());
     static BarView bar;
     static volatile FxView fx;
@@ -71,6 +75,7 @@ final class TopBar {
         final Context c = ctx.getApplicationContext();
         if (open || !Settings.canDrawOverlays(c)) return;
         open = true;
+        tint(c);
         active = now();
         card = null; line = ""; lineEnd = 0;
         dropFx();
@@ -130,6 +135,7 @@ final class TopBar {
         active = sayAt = now();
         lineEnd = sayAt + 600000;
         sayMs = Math.max(1000, (long) (Math.max(line.split("\\s+").length, line.length() / 7f) / 2.6f * 1000) + 700);
+        if (bar != null) bar.kick();
         if (!open || line.isEmpty()) return;
         final String q = question == null ? "" : question.replaceAll("[“”]", "");
         if (extra != null && !extra.trim().isEmpty()) { show(my, plain(q, extra.replaceAll("\\s*\\n\\s*", "\n"))); return; }     // the full answer that is already there
@@ -150,6 +156,7 @@ final class TopBar {
         int words = 0;
         if (k != null) for (String[] s : k.steps) words += (s[0] + " " + s[1]).split(" ").length;
         cardEnd = t + Math.max(5000, Math.min(20000, words * 160L));
+        if (bar != null) bar.kick();
     }
 
     static void show(int my, Card k) {
@@ -185,7 +192,7 @@ final class TopBar {
     static Card plain(String q, String text) {
         Card k = new Card();
         List<String> p = new ArrayList<>();
-        for (String s : text.split(text.contains("\n") ? "\n" : "(?<=[.!?।])\\s+")) if (!s.trim().isEmpty()) p.add(s.trim());
+        for (String s : text.split(text.contains("\n") ? "\n" : "(?<=[.!?।])(?<!\\b[A-Z]\\.)(?<!\\b(?:Mr|Dr|Ms|St|Mrs)\\.)\\s+")) if (!s.trim().isEmpty()) p.add(s.trim());
         while (p.size() > 5) {                                      // join short neighbours instead of losing the end
             int at = 0;
             for (int i = 0; i + 1 < p.size(); i++) if (p.get(i).length() + p.get(i + 1).length() < p.get(at).length() + p.get(at + 1).length()) at = i;
@@ -216,13 +223,17 @@ final class TopBar {
         final WindowManager wm;
         final WindowManager.LayoutParams lp;
         final float d;
-        final int full, barH, pill;
+        final int full, barH, pill;                 // width of the open card, height and width of the pill
+        final boolean high;                         // it lies over the status bar, round the camera, and still feels your finger
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        final Typeface bold = Typeface.create("sans-serif", Typeface.BOLD), mono = Typeface.MONOSPACE, body = Typeface.create("sans-serif", Typeface.NORMAL);
+        final Typeface bold = Typeface.create("sans-serif", Typeface.BOLD), body = Typeface.create("sans-serif", Typeface.NORMAL);
         volatile long from = 0;
         long shut = 0, last = now();
-        float k = 0, ck = 0, wide = 1, lv = 0;      // open, card open, not a pill
+        float k = 0, lv = 0;
+        float w = 0, hh = 0, w0, h0, tw, th; long turnAt = 0;      // PILL_V1: size now, size before, size it goes to
+        StaticLayout words = null; String wordsOf = "";
+        long lockAt = 0; boolean locked = false;
         Card shown = null; int shownH = 0;
         List<Row> rows = new ArrayList<>();
         float downX, downY; int homeY; boolean drag = false;      // DRAG_V1: hold the bar, pull it down, drop it on the X
@@ -231,18 +242,23 @@ final class TopBar {
 
         BarView(Context c) {
             super(c);
-            wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
             android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
             d = m.density;
-            full = (int) Math.min(m.widthPixels - 22 * d, 440 * d);
-            barH = (int) (44 * d);
-            pill = (int) (58 * d);
+            android.app.KeyguardManager g = (android.app.KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
+            SendService up = SendService.instance;              // only this one may lie over the clock and the battery
+            high = up != null && (g == null || !g.isKeyguardLocked());
+            wm = (WindowManager) (high ? up : c).getSystemService(Context.WINDOW_SERVICE);
             int id = c.getResources().getIdentifier("status_bar_height", "dimen", "android");
-            lp = new WindowManager.LayoutParams(full, barH, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            int sb = id > 0 ? c.getResources().getDimensionPixelSize(id) : (int) (24 * d);
+            full = (int) Math.min(m.widthPixels - 48 * d, 316 * d);
+            barH = (int) Math.max(30 * d, Math.min(36 * d, sb + 3 * d));
+            pill = (int) (138 * d);
+            w = w0 = tw = pill; hh = h0 = th = barH;
+            lp = new WindowManager.LayoutParams(pill, barH, high ? WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY : WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.y = (id > 0 ? c.getResources().getDimensionPixelSize(id) : (int) (24 * d)) + (int) (5 * d);
+            lp.y = high ? Math.max(0, (sb - barH) / 2) : sb + (int) (3 * d);
             if (android.os.Build.VERSION.SDK_INT >= 28) lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             setContentDescription(Names.out("JARVIS bar"));
         }
@@ -265,7 +281,7 @@ final class TopBar {
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if (!open) return false;
+            if (!open || locked) return false;
             SessionService s = SessionService.me;
             if (e.getAction() == MotionEvent.ACTION_DOWN) { downX = e.getRawX(); downY = e.getRawY(); return true; }
             if (e.getAction() == MotionEvent.ACTION_MOVE && s != null) {
@@ -286,67 +302,74 @@ final class TopBar {
             }
             if (e.getAction() == MotionEvent.ACTION_UP) {
                 float dy = e.getRawY() - downY;
-                if (dy < -24 * d && s != null) s.finishSession(true);
-                else if (Math.abs(dy) < 14 * d && Math.abs(e.getRawX() - downX) < 14 * d && s != null) s.openPanel();
+                if (dy < -10 * d && s != null) s.finishSession(true);
+                else if (Math.abs(dy) < 10 * d && Math.abs(e.getRawX() - downX) < 14 * d && s != null) s.openPanel();
             }
             return true;
         }
 
         @Override protected void onDraw(Canvas cv) {
             long t = now();
-            float dt = Math.min(0.1f, (t - last) / 1000f);
             last = t;
             if (shut > 0) k = 1 - ease((t - shut) / 300f);
             else k = ease((t - from) / 330f);
             if (k <= 0) { if (shut == 0) postInvalidateDelayed(Math.max(16, from - t)); return; }
+            if (high && t - lockAt > 700) {                             // on the lock screen nothing of JARVIS is shown
+                lockAt = t;
+                android.app.KeyguardManager g = (android.app.KeyguardManager) getContext().getSystemService(Context.KEYGUARD_SERVICE);
+                locked = g != null && g.isKeyguardLocked();
+            }
+            if (locked) { postInvalidateDelayed(700); return; }
+            tint(getContext());
             Card c = card;
             if (c != null && mode != 3 && t > cardEnd) c = card = null;
             if (drag) c = null;                                         // in the hand it is only the small pill
-            boolean busy = !drag && (mode != 0 || c != null || t < lineEnd || t - active < 20000);
-            wide = Math.max(0, Math.min(1, wide + (busy ? dt / 0.25f : -dt / 0.35f)));
+            boolean say = c == null && !drag && !mine && t < lineEnd && !line.isEmpty();     // only what JARVIS says, never what it hears
             if (c != null && c != shown) { shown = c; plan(c); }
-            ck = Math.max(0, Math.min(1, ck + (c != null && k >= 1 && wide >= 1 ? dt / 0.38f : -dt / 0.30f)));
-            boolean tall = ck > 0 || c != null;
-            fit(wide > 0 ? full : pill, tall && shown != null ? shownH : barH);
-            float ek = ease(ck), w0 = pill + (full - pill) * ease(wide), w = Math.max(barH, w0 * k), hh = barH + (tall && shown != null ? (shownH - barH) * ek : 0);
-            float cx = getWidth() / 2f, x0 = cx - w / 2, r = 15 * d;
-            float ts = (t % 1000000) / 1000f;
-            // the black glass
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFF08090C);
-            RectF box = new RectF(x0 + d, 0 + d, x0 + w - d, hh - d);
-            cv.drawRoundRect(box, r, r, p);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(d); p.setColor(ek > 0 ? 0xFF1A3A44 : 0xFF181E24);
-            cv.drawRoundRect(box, r, r, p);
-            if (ek > 0.1f) { p.setColor(0xFF26424C); cv.drawRoundRect(new RectF(x0 + d, d, x0 + w - d, barH - d), r, r, p); }
-            lv += (level - lv) * 0.3f;
-            lines(cv, k < 0.35f || w < barH * 1.6f ? cx : x0 + barH * 0.52f, barH / 2f, ts, w >= barH * 1.6f || k < 1 ? 1 : 0.9f);
-            // the words in the bar
-            if (ek <= 0 && wide >= 1 && k >= 1 && t < lineEnd && !line.isEmpty()) {
-                tp.setTypeface(body); tp.setTextSize(14.5f * d); tp.setColor(mine ? 0xFF96A3AC : 0xFFE2F0F5);
-                float room = full - barH * 1.45f;
-                CharSequence s = TextUtils.ellipsize(line, tp, room, TextUtils.TruncateAt.END);
-                cv.drawText(s, 0, s.length(), barH * 1.0f + Math.max(0, (room - tp.measureText(s, 0, s.length())) / 2), barH / 2f + 5 * d, tp);
+            if (say && !line.equals(wordsOf)) {
+                wordsOf = line;
+                words = lay(line, body, 13, 0xFFF1F3F5, Math.min(full - 28 * d, 240 * d), 2);
             }
-            float f = Math.max(0, ek * 2.2f - 1.2f);
-            if (f > 0 && shown != null) {
-                cv.save();
-                cv.clipRect(x0, 0, x0 + w, hh);
-                inside(cv, x0, t, ts, f);
+            float gw = pill, gh = barH;
+            if (c != null) { gw = full; gh = shownH; }
+            else if (say) { float lw = 0; for (int i = 0; i < words.getLineCount(); i++) lw = Math.max(lw, words.getLineWidth(i)); gw = Math.max(pill, lw + 30 * d); gh = barH + words.getHeight() + 9 * d; }
+            if (gw != tw || gh != th) { w0 = w; h0 = hh; tw = gw; th = gh; turnAt = t; }
+            float q = ease((t - turnAt) / 260f);
+            w = w0 + (tw - w0) * q; hh = h0 + (th - h0) * q;
+            boolean turning = q < 1;
+            fit((int) Math.ceil(turning ? Math.max(w0, tw) : tw), (int) Math.ceil(turning ? Math.max(h0, th) : th));
+            float ww = Math.max(barH, w * k), x0 = (getWidth() - ww) / 2, r = barH / 2f - Math.min(1, (hh - barH) / (30 * d)) * 1.5f * d;
+            float ts = (t % 1000000) / 1000f;
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFF08090C);
+            cv.drawRoundRect(x0, 0, x0 + ww, hh, r, r, p);
+            lv += (level - lv) * 0.3f;
+            lines(cv, getWidth() / 2f + (x0 + 19 * d - getWidth() / 2f) * k, barH / 2f, ts);
+            float f = Math.max(0, q * 2.2f - 1.2f);
+            if (f > 0 && k >= 1 && (c != null || say)) {
+                cv.save(); cv.clipRect(x0, 0, x0 + ww, hh);
+                if (c != null) inside(cv, x0, t, f);
+                else {
+                    float lw = 0; for (int i = 0; i < words.getLineCount(); i++) lw = Math.max(lw, words.getLineWidth(i));
+                    cv.translate((getWidth() - lw) / 2, barH); words.getPaint().setAlpha((int) (255 * Math.min(1, f))); words.draw(cv);
+                }
                 cv.restore();
             }
-            if (!open && k <= 0) return;
-            boolean fast = k < 1 || (ck > 0 && ck < 1) || (wide > 0 && wide < 1) || mode != 0 || ck > 0;
-            if (fast) postInvalidateOnAnimation(); else postInvalidateDelayed(wide > 0 ? 60 : 150);
+            // PILL_V1: it only draws again when something moves; waiting, it costs nothing
+            if (k < 1 || turning) postInvalidateOnAnimation();
+            else if (c != null && t - c.born < 2200) postInvalidateDelayed(25);
+            else if (mode != 0) postInvalidateDelayed(33);
+            else postInvalidateDelayed(Math.max(30, Math.min(1000, Math.min(say ? lineEnd - t : 1000, c != null ? cardEnd - t : 1000))));
         }
 
         /** three lines of light that move with the voice */
-        void lines(Canvas cv, float cx, float cy, float t, float a) {
+        void lines(Canvas cv, float cx, float cy, float t) {
+            p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
             for (int i = -1; i <= 1; i++) {
-                double v = mode == 1 ? 0.42 + Math.min(1, lv * 1.6) * (0.5 + 0.5 * Math.sin(t * 17 + i * 2.1)) : mode == 3 ? 0.55 + 0.45 * Math.sin(t * 11 + i * 1.7) * Math.sin(t * 3.1 + i)
-                        : mode == 2 ? 0.40 + 0.5 * Math.max(0, Math.sin(t * 6 - i * 1.1)) : 0.44 + 0.04 * Math.sin(t * 2 + i);
-                float hh = (float) (barH * 0.28f * Math.max(0.18, Math.min(1, v))), x = cx + i * 5.2f * d;
-                p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
-                for (int g = 0; g < 3; g++) { p.setStrokeWidth((g == 0 ? 7 : g == 1 ? 4 : 1.8f) * d); p.setColor(fade(g == 2 ? CYAN2 : CYAN, a * (g == 0 ? 0.13f : g == 1 ? 0.25f : 1))); cv.drawLine(x, cy - hh, x, cy + hh, p); }
+                double v = mode == 1 ? 0.55 + Math.min(1, lv * 1.6) * 0.45 * Math.sin(t * 17 + i * 2.1) : mode == 3 ? 0.60 + 0.40 * Math.sin(t * 11 + i * 1.7) * Math.sin(t * 3.1 + i)
+                        : mode == 2 ? 0.40 + 0.5 * Math.max(0, Math.sin(t * 6 - i * 1.1)) : 0.62;
+                float l = (float) (7.2f * d * Math.max(0.2, Math.min(1, v))), x = cx + i * 5.2f * d;
+                p.setStrokeWidth(5 * d); p.setColor(fade(acc, 0.20f)); cv.drawLine(x, cy - l, x, cy + l, p);
+                p.setStrokeWidth(2.5f * d); p.setColor(acc); cv.drawLine(x, cy - l, x, cy + l, p);
             }
         }
 
@@ -361,48 +384,45 @@ final class TopBar {
         /** where every line of text goes; the height follows the text */
         void plan(Card c) {
             rows.clear();
-            float x = 16 * d, room = full - 2 * x, y = barH + 13 * d;      // the text has the whole width
-            StaticLayout l = lay(c.kind.toUpperCase(Locale.ROOT) + ":", bold, 11.5f, WHITE, room, 1);
+            float x = 16 * d, room = full - 2 * x, y = barH + 5 * d;      // the text has the whole width
+            StaticLayout l = lay(c.kind.toUpperCase(Locale.ROOT) + ":", bold, 10.5f, GREY, room, 1);
             row(l, x, y, -1, false); y += l.getHeight();
-            l = lay(Names.out(c.title).toUpperCase(Locale.ROOT), bold, 14.5f, CYAN, room, 2);
-            row(l, x, y, -1, false); y += l.getHeight() + 8 * d;
-            float most = getResources().getDisplayMetrics().heightPixels * 0.6f;
+            l = lay(Names.out(c.title).toUpperCase(Locale.ROOT), bold, 13.5f, acc, room, 1);
+            row(l, x, y, -1, false); y += l.getHeight() + 5 * d;
+            float most = getResources().getDisplayMetrics().heightPixels * 0.28f;
             for (int i = 0; i < c.steps.size() && y < most; i++) {
                 String[] s = c.steps.get(i);
                 float in = 11 * d;
                 if (!s[0].isEmpty()) {
                     String n = String.format(Locale.ROOT, "STEP %02d: ", i + 1);
                     android.text.SpannableString sp = new android.text.SpannableString(n + s[0].toUpperCase(Locale.ROOT) + (s[1].isEmpty() ? "" : " —"));
-                    sp.setSpan(new android.text.style.ForegroundColorSpan(CYAN), 0, n.length(), 0);
+                    sp.setSpan(new android.text.style.ForegroundColorSpan(acc), 0, n.length(), 0);
                     l = lay(sp, bold, 11.5f, WHITE, room - in, 2);
                     row(l, x + in, y, i, true); y += l.getHeight() + d;
                 }
-                if (!s[1].isEmpty()) { l = lay(s[1], body, 12.5f, 0xFFDEE6EB, room - in, s[0].isEmpty() ? 5 : 3); row(l, x + in, y, i, s[0].isEmpty()); y += l.getHeight(); }
-                y += 7 * d;
+                if (!s[1].isEmpty()) { l = lay(s[1], body, 12.5f, 0xFFDEE6EB, room - in, s[0].isEmpty() ? 3 : 2); row(l, x + in, y, i, s[0].isEmpty()); y += l.getHeight(); }
+                y += 5 * d;
             }
-            shownH = (int) (y + 24 * d);
+            shownH = (int) (y + 20 * d);
         }
 
-        void inside(Canvas cv, float x0, long t, float ts, float f) {
-            tp.setTypeface(mono); tp.setTextSize(9.5f * d); tp.setColor(fade(GREY, f));
-            String head = Names.out("JARVIS // VISUAL EXPLAINER");
-            cv.drawText(head, x0 + (full - tp.measureText(head)) / 2 - 4 * d, barH / 2f + 3.5f * d, tp);
-            tp.setColor(fade(CYAN, f));
+        void inside(Canvas cv, float x0, long t, float f) {
+            tp.setTypeface(bold); tp.setTextSize(9 * d); tp.setColor(fade(acc, f));
             String on = "ONLINE";
-            float ox = x0 + full - 14 * d - tp.measureText(on);
-            cv.drawText(on, ox, barH / 2f + 3.5f * d, tp);
-            p.setStyle(Paint.Style.FILL); p.setColor(fade(CYAN, f)); cv.drawCircle(ox - 7 * d, barH / 2f, 3 * d, p);
+            float ox = x0 + full - 16 * d - tp.measureText(on);
+            cv.drawText(on, ox, barH / 2f + 3.2f * d, tp);
+            p.setStyle(Paint.Style.FILL); p.setColor(fade(acc, f)); cv.drawCircle(ox - 7 * d, barH / 2f, 2.6f * d, p);
             int n = shown.steps.size(), at = mode == 3 ? Math.max(0, Math.min(n - 1, (int) ((t - sayAt) * n / Math.max(1, sayMs)))) : n - 1;
             for (Row r : rows) {
                 float a = f * ease((t - shown.born - 300 - 260 * Math.max(0, r.step)) / 220f);
                 if (a <= 0.01f) continue;
-                if (r.dot) { p.setStyle(Paint.Style.FILL); p.setColor(fade(CYAN, a)); cv.drawCircle(x0 + r.x - 6.5f * d, r.y + 7.5f * d, 2.1f * d, p); }
+                if (r.dot) { p.setStyle(Paint.Style.FILL); p.setColor(fade(acc, a)); cv.drawCircle(x0 + r.x - 6.5f * d, r.y + 7.5f * d, 2.1f * d, p); }
                 int sv = a < 1 ? cv.saveLayerAlpha(x0 + r.x, r.y, x0 + full, r.y + r.l.getHeight(), (int) (a * 255)) : cv.save();
                 cv.translate(x0 + r.x, r.y); r.l.draw(cv);
                 cv.restoreToCount(sv);
             }
             tp.setColor(fade(0xFF70808A, f)); tp.setTextSize(8.5f * d);
-            cv.drawText(Names.out("JARVIS v") + VERSION + " // " + (n > 1 ? "STEP " + (at + 1) + " OF " + n + " // " : "") + (mode == 3 ? "SPEAKING" : "READY"), x0 + 16 * d, shownH - 11 * d, tp);
+            cv.drawText(Names.out("JARVIS v") + VERSION + " // " + (n > 1 ? "STEP " + (at + 1) + " OF " + n + " // " : "") + (mode == 3 ? "SPEAKING" : "READY"), x0 + 16 * d, shownH - 9 * d, tp);
         }
     }
 
@@ -419,6 +439,34 @@ final class TopBar {
         final SessionService.Orb ball;
         float ox, oy;
 
+        static final float SHARP = 0.8f;
+        static android.graphics.Bitmap[] rings;      // made once, on the circle's own thread
+
+        void threads() {
+            if (rings != null) return;
+            int n = (int) (R * SHARP * 2 * 1.32f);
+            android.graphics.Bitmap[] m = new android.graphics.Bitmap[4];
+            RectF q = new RectF();
+            Paint o = new Paint(Paint.ANTI_ALIAS_FLAG);
+            o.setStyle(Paint.Style.STROKE); o.setStrokeCap(Paint.Cap.ROUND); o.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.ADD));
+            for (int g = 0; g < 4; g++) {
+                m[g] = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888);
+                Canvas v = new Canvas(m[g]);
+                v.translate(n / 2f, n / 2f); v.scale(SHARP, SHARP);
+                for (int i = g; i < th.length; i += 4) {
+                    float[] a = th[i];
+                    float rr = R * Math.min(1.28f, a[2]);
+                    q.set(-rr * (1 + a[3]), -rr * (1 - a[3]), rr * (1 + a[3]), rr * (1 - a[3]));
+                    v.save(); v.rotate(a[4]);
+                    int col = cols[(int) a[7]];
+                    o.setStrokeWidth(d * 0.8f); o.setColor(fade(col, 0.45f * a[6])); v.drawArc(q, a[0], a[1], false, o);
+                    o.setStrokeWidth(d * 1.2f); o.setColor(fade(col, a[6])); v.drawArc(q, a[0] + a[1] * 0.6f, a[1] * 0.4f, false, o);
+                    v.restore();
+                }
+            }
+            rings = m;
+        }
+
         FxView(Context c, boolean back) {
             super(c);
             this.back = back;
@@ -433,6 +481,7 @@ final class TopBar {
                         r.nextFloat() * (wild ? 0.16f : 0.05f), r.nextFloat() * 360, 280 + r.nextFloat() * 350, (0.35f + 0.65f * r.nextFloat()) * (wild ? 0.6f : 1), r.nextInt(4)};
             }
             for (int i = 0; i < sp.length; i++) sp[i] = new float[]{r.nextFloat() * 6.28f, 0.5f + r.nextFloat() * 1.1f, r.nextFloat(), 0.05f + r.nextFloat() * 0.11f};
+            threads();
             SharedPreferences s = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE);
             android.util.DisplayMetrics m = c.getResources().getDisplayMetrics();
             ox = s.getInt("orbX", (int) (m.widthPixels - 128 * d)) + 60 * d;                 // where the ball lives
@@ -479,14 +528,11 @@ final class TopBar {
             if (ballK > 0.03f) ball.drawGlass(cv, ox, oy, 30 * d * ballK);
             p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.ADD));
             p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
-            RectF q = new RectF();
-            for (float[] a : th) {
-                float rr = r * a[2], len = a[1] * Math.min(1, 0.25f + grow);
-                q.set(ox - rr * (1 + a[3]), oy - rr * (1 - a[3]), ox + rr * (1 + a[3]), oy + rr * (1 - a[3]));
-                cv.save(); cv.rotate(a[4], ox, oy);
-                int col = cols[(int) a[7]];
-                p.setStrokeWidth(d * 0.8f); p.setColor(fade(col, 0.45f * a[6])); cv.drawArc(q, a[0] + t * a[5], len, false, p);
-                p.setStrokeWidth(d * 1.2f); p.setColor(fade(col, a[6])); cv.drawArc(q, a[0] + t * a[5] + len * 0.6f, len * 0.4f, false, p);
+            float z = r / R / SHARP;
+            for (int g = 0; g < rings.length; g++) {
+                cv.save(); cv.translate(ox, oy); cv.rotate(t * (300 + 95 * g)); cv.scale(z, z);
+                p.setAlpha(255); p.setFilterBitmap(true);
+                cv.drawBitmap(rings[g], -rings[g].getWidth() / 2f, -rings[g].getHeight() / 2f, p);
                 cv.restore();
             }
             for (float[] a : sp) {
@@ -506,7 +552,7 @@ final class TopBar {
         void comet(Canvas cv, float at, float gx, float gy, boolean back) {
             p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.ADD));
             p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
-            int col = AssistActivity.blend(0xFFFFA032, CYAN, ease((back ? 1 - at : at) * 1.5f - 0.2f));
+            int col = AssistActivity.blend(0xFFFFA032, acc, ease((back ? 1 - at : at) * 1.5f - 0.2f));
             for (int i = -1; i <= 1; i++) {
                 float[] o = null;
                 for (int j = 0; j <= 24; j++) {
@@ -519,7 +565,7 @@ final class TopBar {
                     }
                     o = n;
                 }
-                p.setStyle(Paint.Style.FILL); p.setColor(0xFFEBFFFF); cv.drawCircle(o[0], o[1], 2.2f * d, p); p.setStyle(Paint.Style.STROKE);
+                p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFFFFF); cv.drawCircle(o[0], o[1], 2.2f * d, p); p.setStyle(Paint.Style.STROKE);
             }
             p.setXfermode(null);
         }
