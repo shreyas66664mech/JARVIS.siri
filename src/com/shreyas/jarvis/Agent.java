@@ -41,6 +41,8 @@ class Agent {
     final List<String> done = new ArrayList<>();      // what was tried and what happened
     final Set<String> useless = new HashSet<>();      // steps that changed nothing on that same screen
     volatile boolean stopped = false, waiting = false;
+    boolean well = false;                             // LEARN_V1: it said done
+    String tip = null;
 
     Agent(SessionService s, Brain b, String goal) { this.s = s; this.b = b; this.goal = goal; }
 
@@ -84,11 +86,13 @@ class Agent {
 
     void run() {
         String end;
-        try { end = work(); }
+        boolean kept = false;
+        try { end = work(); kept = true; }
         catch (Stop e) { end = "Stopped."; }
         catch (Throwable e) { Log.w(TAG, "failed", e); end = "Something went wrong, so I stopped. Please ask me again."; }
         Log.i(TAG, "end after " + done.size() + " steps");
         final String say = end;
+        if (kept && b.byOwner && !done.isEmpty()) try { Learn.of(s).tried(goal, done, well, end); } catch (Exception e) { Log.w(TAG, "" + e); }      // LEARN_V1
         s.h.post(() -> { if (cur == this) cur = null; s.agentDone(say); });
     }
 
@@ -98,7 +102,7 @@ class Agent {
         if (km != null && km.isKeyguardLocked()) return "Your phone is locked. Unlock it, then ask me again.";
         long t0 = System.currentTimeMillis();
         sleep(900);                                   // the panel moves away first
-        int misses = 0;
+        int misses = 0, blank = 0;
         for (int step = 1; step <= MAX_STEPS; step++) {
             check();
             if (System.currentTimeMillis() - t0 > MAX_MS) return "This is taking too long, so I stopped here.";
@@ -109,12 +113,14 @@ class Agent {
                 step--;
                 continue;
             }
+            if (look.items.isEmpty() && !Cost.moneyApp(look.pkg) && blank++ < 5) { sleep(500); step--; continue; }      // the app is still loading: deciding now was a mistake
+            if (!look.items.isEmpty()) blank = 0;
             if (Cost.moneyApp(look.pkg)) return look.app + " is open. I don't read or tap inside payment and bank apps, so please do the rest yourself.";
             JSONObject j = plan(look, step);
             check();
             String act = j.optString("action", "").toLowerCase(Locale.ROOT).trim(), text = j.optString("text", ""), say = Brain.clean(j.optString("say", ""));
             Log.i(TAG, "step " + step + " " + act + " id=" + j.optInt("id", -1) + " items=" + look.items.size());
-            if (act.equals("done")) return say.isEmpty() ? "Done." : say;
+            if (act.equals("done")) { well = true; return say.isEmpty() ? "Done." : say; }
             if (act.equals("fail")) return say.isEmpty() ? "I couldn't finish that." : say;
             s.agentHint(say.isEmpty() ? "Working… say “stop” to stop" : say);
             if (act.equals("ask")) {
@@ -154,7 +160,7 @@ class Agent {
         if (kind != null) {
             if (kind.equals("pay") || kind.equals("delete"))
                 return "!" + (kind.equals("pay") ? "The next step is about money" : "The next step deletes something") + ", so I leave it to you. Please tap " + it.label + " yourself.";
-            boolean told = kind.equals("send") && b.byOwner && goal.toLowerCase(Locale.ROOT).matches("(?s).*\\b(send|reply|tell|whatsapp|email|(text|message) (?!file|box|editor|document|field|in\\b|on\\b)).*");      // the order is the yes
+            boolean told = kind.equals("send") && goal.toLowerCase(Locale.ROOT).matches("(?s).*\\b(send|reply|tell|whatsapp|email|call|phone|ring|dial|ask|inform|post|publish|share|submit|invite|comment|(text|message) (?!file|box|editor|document|field|in\\b|on\\b)).*");      // the order is the yes
             String a = told ? "yes" : ask(question(kind, it, look));
             if (!Brain.isYes(a)) return "!Okay, I didn't do it. Everything is still on the screen.";
             // the owner's answer took time: the same button must still be there
@@ -333,7 +339,8 @@ class Agent {
         StringBuilder p = new StringBuilder("Owner's task: ").append(goal).append("\nStep ").append(step).append(" of at most ").append(MAX_STEPS).append("\nDone so far:\n");
         if (done.isEmpty()) p.append("nothing yet\n");
         for (int i = Math.max(0, done.size() - 12); i < done.size(); i++) p.append("- ").append(done.get(i)).append('\n');
-        p.append("\n<screen app=\"").append(k.app).append("\">\n");
+        if (tip == null) try { tip = b.byOwner ? Learn.of(s).tip(goal) : ""; } catch (Exception e) { tip = ""; }      // LEARN_V1
+        p.append(tip).append("\n<screen app=\"").append(k.app).append("\">\n");
         for (int i = 0; i < k.items.size(); i++) {
             Item it = k.items.get(i);
             p.append('[').append(i).append("] ").append(it.kind).append(" \"").append(it.label).append('"');

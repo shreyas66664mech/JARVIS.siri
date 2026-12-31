@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.shreyas.jarvis"
-    android:versionCode="37"
+    android:versionCode="49"
     android:versionName="1.13">
     <!-- ADD_CONTACT_PATCH: v2.4 -->
     <!-- ASSISTANT_V3: v3.0 phone assistant -->
@@ -156,6 +156,19 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <activity
+            android:name=".TalkActivity"
+            android:exported="false"
+            android:label="JARVIS talks"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:taskAffinity="com.shreyas.jarvis.talk"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
         <activity
             android:name=".CallActivity"
             android:exported="false"

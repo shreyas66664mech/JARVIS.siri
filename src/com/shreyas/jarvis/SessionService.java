@@ -140,6 +140,15 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         me = this;
         WakeService.holdNow();             // "Hey Jarvis" listening steps aside while we talk
         brain = new Brain(this);
+        new Thread(() -> { try { Brain.readApps(this); } catch (Exception e) { } }, "jarvis-apps").start();      // OPEN_FAST
+        new Thread(() -> {                 // VOICE_V2
+            Fast.warm(this);
+            GemVoice.warm(this, inKn());
+            try {
+                if (VoiceGate.model(this) != null) { short[] z = new short[VoicePrint.RATE * 3 / 2]; java.util.Random r = new java.util.Random(1); for (int i = 0; i < z.length; i++) z[i] = (short) (r.nextGaussian() * 300); VoicePrint.embed(this, z, z.length); }
+            } catch (Throwable e) { }
+            tm("everything loaded");
+        }, "jarvis-ready").start();
         // V8voice: use Google's speech engine when it is installed, because only it lists its voices to the app
         String ttsEngine = null;
         try { getPackageManager().getPackageInfo("com.google.android.tts", 0); ttsEngine = "com.google.android.tts"; } catch (Exception e) { }
@@ -171,6 +180,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         Agent.stop();
         if (quiet) { turn++; stopPlayer(); }     // turn: an answer that is still being loaded is not spoken any more
         me = null;
+        h.postDelayed(() -> { if (me == null) GemVoice.shutAll(); }, 15000);       // VOICE_V2: after the goodbye
         recognizerOn = false;
         try { ear.stop(); } catch (Exception e) { }
         stopRecognizer();
@@ -258,7 +268,10 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
                 if (player == v) player = null;
                 v.release();
                 if (turn != my) return;          // something newer is being said
-                if (ok) afterSpeaking(); else speakPhone(text);
+                String ek = prefs.getString("elKey", "");
+                if (ok) afterSpeaking();
+                else if (vid.startsWith("gem:") && !ek.isEmpty() && System.currentTimeMillis() > Fast.voiceRest) speakEleven(text, my, ek, prefs.getString("elVoice", FEMALE_VOICE));      // VOICE_V2
+                else speakPhone(text);
             });
         }, "jarvis-voice").start();
     }
@@ -302,6 +315,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         Ui u = ui;
         if (u != null) u.reply(text, lastCard);
         setMode(3);
+        if (text != null && !text.trim().isEmpty() && GemVoice.can(this)) { speakEleven(text, ++turn, "", "gem:" + GemVoice.name(this)); return; }      // VOICE_V2
         {   // V8eleven: ElevenLabs voice when a key is saved
             String ek = prefs.getString("elKey", "");
             if (!ek.isEmpty() && text != null && !text.isEmpty() && System.currentTimeMillis() > Fast.voiceRest && Net.online(this)) {      // ROUTER_V1: offline = the phone's own voice at once
@@ -312,12 +326,32 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         speakPhone(text);
     }
 
-    /** the phone's own voice (also used when ElevenLabs does not answer) */
+    /** VOICE_V2: the phone's own voice: the right language every time, and the voice the owner chose, female or male */
+    static final String[] EN_F = {"en-in-x-enc", "en-in-x-ena"}, EN_M = {"en-in-x-ene", "en-in-x-end"}, KN_F = {"kn-in-x-knc", "kn-in-x-knf"}, KN_M = {"kn-in-x-knd", "kn-in-x-knm"};
+    String phoneIs = "";
+    void phoneVoice(boolean kn) {
+        final boolean male = GemVoice.male(this);
+        final String want = (kn ? "kn" : "en") + male;
+        if (want.equals(phoneIs)) return;
+        try {
+            Voice pick = null;
+            java.util.Set<Voice> all = tts.getVoices();
+            for (String w : kn ? male ? KN_M : KN_F : male ? EN_M : EN_F) {
+                for (Voice v : all) if (v.getName().toLowerCase(Locale.ROOT).startsWith(w) && !v.isNetworkConnectionRequired() && !v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) { pick = v; break; }
+                if (pick != null) break;
+            }
+            if (pick != null) tts.setVoice(pick); else tts.setLanguage(new Locale(kn ? "kn" : "en", "IN"));
+            phoneIs = want;
+            tm("phone voice " + (pick == null ? "(any)" : pick.getName()));
+        } catch (Exception e) { tts.setLanguage(new Locale(kn ? "kn" : "en", "IN")); }
+    }
+
+    /** the phone's own voice (also used when the others do not answer) */
     void speakPhone(String text) {
         if (!ttsReady || text == null || text.isEmpty()) { h.postDelayed(this::afterSpeaking, text == null || text.isEmpty() ? 100 : 1500); return; }
         Bundle p = new Bundle();
         p.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
-        if (text.matches(".*[\\u0C80-\\u0CFF].*")) tts.setLanguage(new Locale("kn", "IN"));
+        phoneVoice(GemVoice.kn(text));
         final int my = ++turn;
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, p, "s" + my);
         // safety: if the phone never says "done speaking", carry on anyway
@@ -335,7 +369,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         if (endAfterSpeech) { finishSession(false); return; }
         busy = false;
         setMode(0);
-        h.postDelayed(this::listen, 350);   // a short gap so the last word's echo is not heard
+        h.postDelayed(this::listen, 250);   // a short gap so the last word's echo is not heard
     }
 
     /** the panel's circle was tapped: stop talking and listen now */
@@ -391,6 +425,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
 
     @Override public void speechStarted() {
         Fast.warm(this);        // FAST_V1
+        GemVoice.warm(this, inKn());       // VOICE_V2
         if (own()) {
             dropSaid();
             Said s = new Said();
@@ -443,7 +478,14 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         LiveWords words;
         VoicePrint.Result who;
         ArrayList<String> text;
-        boolean gotWho, gotText, over;
+        boolean gotWho, gotText, over, other;
+        final java.io.ByteArrayOutputStream sofar = new java.io.ByteArrayOutputStream();      // for the early check
+        String early = "";
+        volatile boolean earlyOk;
+        volatile int asked;
+        volatile int earlyAt;
+        volatile double loudest;
+        volatile int still;            // samples of quiet at the end so far
         short[] pcm;
         int len, err, tries;
         long t0;
@@ -458,14 +500,41 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         if (s != null) { s.over = true; if (s.words != null) s.words.cancel(); }
     }
 
+    /** VOICE_V2: the words did not change for a moment: probably the end. Is it the owner? Then ask for the answer already. */
+    void early(Said s, String p) {
+        if (p.equals(s.early) || LinkService.live() || Agent.running() || s.tries > 0 || s.other || Lang.other(p) != null) return;
+        s.early = p;
+        h.postDelayed(new Runnable() { @Override public void run() {
+            if (ending || said != s || !p.equals(s.early) || s.gotText) return;
+            if (s.still < VoicePrint.RATE * 3 / 10) { if (!s.over) h.postDelayed(this, 80); return; }      // still talking
+            new Thread(() -> {
+                byte[] b;
+                synchronized (s.sofar) { b = s.sofar.toByteArray(); }
+                short[] x = new short[b.length / 2];
+                java.nio.ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(x);
+                int talked = x.length - s.still;
+                if (!s.earlyOk || Math.abs(talked - s.earlyAt) > VoicePrint.RATE / 5) {
+                    VoicePrint.Result r = VoiceGate.check(SessionService.this, x, x.length);
+                    s.earlyOk = r == null || r.ok;
+                    s.earlyAt = talked;
+                }
+                if (!s.earlyOk || said != s || !p.equals(s.early) || s.gotText || s.asked >= 2) return;
+                brain.byOwner = true;
+                tm("asked ahead");
+                ArrayList<String> l = s.words == null ? null : s.words.last;
+                if (brain.askAhead(l == null ? p : Brain.pick(Names.canon(new ArrayList<>(l)), null))) s.asked++;
+            }, "jarvis-early").start();
+        } }, 220);
+    }
+
     void hearWords(Said s) {
         s.words = new LiveWords(this, recognizerIntent(), new LiveWords.Out() {
-            @Override public void partial(String p) { if (said == s) heardUi(p); }
+            @Override public void partial(String p) { if (said == s) { ear.endSilenceMs = Brain.pause(p); heardUi(p); early(s, p); } }
             @Override public void words(ArrayList<String> r, float[] conf, int e) { s.text = r; s.err = e; s.gotText = true; decide(s); }
         });
     }
 
-    @Override public void piece(short[] pcm, int len) { Said s = said; if (s != null && !s.over) s.words.add(pcm, 0, len); }
+    @Override public void piece(short[] pcm, int len) { Said s = said; if (s != null && !s.over) { s.words.add(pcm, 0, len); double e = 0; for (int i = 0; i < len; i++) e += (double) pcm[i] * pcm[i]; e = Math.sqrt(e / Math.max(1, len)); if (e > s.loudest) s.loudest = e; s.still = e > s.loudest * 0.12 ? 0 : s.still + len; synchronized (s.sofar) { for (int i = 0; i < len; i++) { s.sofar.write(pcm[i]); s.sofar.write(pcm[i] >> 8); } } } }
 
     @Override public void dropped() { Said s = said; said = null; if (s != null) { s.over = true; s.words.cancel(); } h.post(() -> { if (!busy && mode == 1) setMode(0); }); }
 
@@ -493,11 +562,33 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
                 h.postDelayed(() -> { if (said != s || ending) return; hearWords(s); s.words.add(s.pcm, 0, s.len); s.words.end(); }, 500);
                 return;
             }
+            if (!s.other && (isOwner || VoiceGate.guest(this)) && s.err == SpeechRecognizer.ERROR_NO_MATCH && loudMs(java.util.Arrays.copyOf(s.pcm, s.len)) > 500) {      // VOICE_V2: perhaps it was the other language
+                s.other = true;
+                final boolean kn = !inKn();
+                rehear(s, kn, t -> {
+                    if (ending || said != s) return;
+                    if (t == null) { quiet(isOwner && s.who != null ? "Sorry, I didn't catch that. Say it again." : ""); return; }
+                    if (!brain.kannada()) autoKn = kn;
+                    s.text = new ArrayList<>(java.util.Collections.singletonList(t));
+                    decide(s);
+                });
+                return;
+            }
             if (isOwner && (s.err == SpeechRecognizer.ERROR_NETWORK || s.err == SpeechRecognizer.ERROR_NETWORK_TIMEOUT)) { say("I need the internet to understand you. Please check your connection."); return; }
             quiet(isOwner && s.who != null ? "Sorry, I didn't catch that. Say it again." : "");
             return;
         }
         String t = Brain.pick(Names.canon(s.text), null);
+        final Boolean real = s.other || brain.kannada() ? null : Lang.other(s.text.get(0));
+        if (real != null && (isOwner || VoiceGate.guest(this))) {        // VOICE_V2: the other recognizer understands this one better
+            s.other = true;
+            rehear(s, real, x -> {
+                if (ending || said != s) return;
+                if (x != null) { autoKn = real; s.text = new ArrayList<>(java.util.Collections.singletonList(x)); }
+                decide(s);
+            });
+            return;
+        }
         android.util.Log.i("JOWNER", "decided after " + (System.currentTimeMillis() - s.t0) + " ms, owner " + isOwner + ", guest " + VoiceGate.guest(this));
         boolean anyone = VoiceGate.guest(this) && Brain.control(t) == 0;       // guests can ask anything, but not change the modes
         if (isOwner || anyone || Brain.halt(t)) { accept(s, t, isOwner); return; }
@@ -520,6 +611,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
             // sure, or proved by the face: remember how the voice sounds today, so it gets better with use
             if (r != null && (r.ok ? r.score > r.thr + 0.08 && r.score < 0.85 : r.unsure && !Brain.halt(t))) new Thread(() -> VoiceGate.learn(this, r)).start();
         }
+        lastSaid = s;
         runText(t, isOwner);
     }
 
@@ -720,10 +812,26 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         h.postDelayed(this::mediaWatch, 700);
     }
 
+    /** VOICE_V2: Kannada without any mode: the last sentence was Kannada, so the next one is heard as Kannada too */
+    static boolean autoKn = false;
+    boolean inKn() { return brain.kannada() || autoKn; }
+
+    /** the same recording once more, in the other language */
+    void rehear(Said s, boolean kn, java.util.function.Consumer<String> then) {
+        tm("hear again in " + (kn ? "Kannada" : "English"));
+        final LiveWords w = new LiveWords(this, recognizerIntent().putExtra(RecognizerIntent.EXTRA_LANGUAGE, kn ? "kn-IN" : "en-IN"), new LiveWords.Out() {
+            @Override public void partial(String p) { }
+            @Override public void words(ArrayList<String> r, float[] conf, int e) { then.accept(r == null || r.isEmpty() ? null : r.get(0)); }
+        });
+        w.add(s.pcm, 0, s.len);
+        w.end();
+    }
+    Said lastSaid;
+
     Intent recognizerIntent() {
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, brain.kannada() ? "kn-IN" : "en-IN");
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, inKn() ? "kn-IN" : "en-IN");
         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L);
@@ -779,6 +887,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
     /** a command typed in by the app or the panel (not heard by our ear) */
     void runCommand(String text, boolean owner) {
         if (ending) return;
+        lastSaid = null;
         try { tts.stop(); } catch (Exception e) { }
         stopRecognizer();
         ear.hold = true;
@@ -802,7 +911,7 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
 
     void runText(String raw, boolean owner) {
         final String heard = Names.canon(raw);      // NAMES_V1
-        if (LinkService.live()) { LinkService.heard(this, heard, owner); return; }      // CALL_V1: on a call, the laptop does it
+        if (LinkService.live() && !(LinkService.own() && !LinkService.bye(heard))) { LinkService.heard(this, heard, owner); return; }      // CALL_V1: on a call, the laptop does it
         if (LinkService.state == 1) { busy = false; againLater(1500); return; }          // it rings: that was the ringtone
         if (Agent.running()) {                 // while it works: only "stop", or the answer to its question
             heardUi("“" + heard + "”");
@@ -811,7 +920,9 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
             againLater(400);
             return;
         }
-        if (LinkService.dial(this, heard, owner)) return;                                // PHONE_ORDERS: "tell my laptop to ..."
+        final boolean placing = Brain.placing();      // PHONETALK: "laptop" is now an answer, not an order
+        final boolean fix = owner && Learn.maybe(Learn.norm(heard));      // LEARN_V1: "no, I meant from my laptop" is a correction, the brain puts it together
+        if (!placing && !fix && LinkService.dial(this, heard, owner)) return;                                // PHONE_ORDERS: "tell my laptop to ..."
         busy = true;
         ear.hold = true;
         lastVoice = System.currentTimeMillis();
@@ -821,8 +932,9 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         hint("Thinking…");
         brain.byOwner = owner;
         brain.ui = uiAct != null ? uiAct : this;
+        brain.again = lastSaid == null || lastSaid.other;       // VOICE_V2: without a recording there is nothing to hear again
         new Thread(() -> {
-            if (owner && LinkService.maybe(heard) && LinkService.key(this) != null) {      // MEANING: is this for the laptop?
+            if (owner && !placing && !fix && LinkService.maybe(heard) && LinkService.key(this) != null) {      // MEANING: is this for the laptop?
                 final String o = LinkService.meaning(brain, heard);
                 android.util.Log.i("JLINK", "meaning: " + (o == null ? "phone" : o.isEmpty() ? "talk" : o.equals("?") ? "status" : "order"));
                 if (o != null) {
@@ -839,9 +951,26 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
 
     void answer(Brain.Reply r) {
         if (ending) return;
+        if (r.kn != null) {                 // VOICE_V2: the brain noticed which language it was
+            final Said s = lastSaid;
+            if (r.unheard && !brain.kannada() && s != null && s.pcm != null && !s.other) {      // written down by the recognizer of the other language: hear it properly first
+                s.other = true;
+                final boolean kn = r.kn;
+                rehear(s, kn, t -> { if (ending) return; if (t == null) { r.kn = null; answer(r); } else { autoKn = kn; runText(t, brain.byOwner); } });
+                return;
+            }
+            if (!brain.kannada()) autoKn = r.kn;
+        }
         lastCard = r.card == null ? "" : r.card;
         if (r.pc != null) {                 // THREE_V113: in free words, for the laptop
             if (!LinkService.dial(this, lastHeard.replaceAll("[“”]", ""), brain.byOwner, r.pc)) { busy = false; againLater(400); }
+            return;
+        }
+        if (r.talk != null && r.phone) {    // PHONETALK: this phone calls by itself
+            String no = PhoneTalk.start(this, r.talk);
+            if (no == null) { final String m = r.talk[2]; PhoneTalk.now.again = n -> brain.talkReply(new String[]{n, "", m}, true); }
+            endAfterSpeech = no == null;
+            say(no == null ? "Okay. I am calling " + r.talk[0] + " from this phone. I will call you with the answer." : no);
             return;
         }
         if (r.talk != null) {               // TALK_V1
@@ -874,7 +1003,9 @@ public class SessionService extends Service implements TextToSpeech.OnInitListen
         if (r.leaves && r.act != null) {
             hint("Opening…");
             pendingLeave = r;
-            h.postDelayed(() -> doLeave(r),Math.min(2200, 700 + (r.say == null ? 0 : r.say.length()) * 25L));
+            boolean now = r.say != null && r.say.matches("(?s)(Opening|Playing|Searching) .*");      // OPEN_FAST: calls and messages still wait for the words
+            if (now) { tm("opens"); doLeave(r); }
+            else h.postDelayed(() -> doLeave(r), Math.min(2200, 700 + (r.say == null ? 0 : r.say.length()) * 25L));
         }
     }
 

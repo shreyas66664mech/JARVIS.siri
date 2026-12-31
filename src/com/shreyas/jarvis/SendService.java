@@ -18,6 +18,7 @@ public class SendService extends AccessibilityService {
     static volatile long pending = 0;          // when JARVIS opened the chat
     static volatile String app = "whatsapp";   // "whatsapp" or "instagram"
     static volatile String text = "";
+    static volatile long sentAt = 0;           // PHONETALK: Send was really pressed
     static volatile boolean backToApp = true;   // V31: false when the Ask JARVIS panel sent it (stay in WhatsApp)
     final Handler h = new Handler(Looper.getMainLooper());
     boolean typed = false;
@@ -69,7 +70,7 @@ public class SendService extends AccessibilityService {
         pending = 0; typed = false;
         AccessibilityNodeInfo n = btn;
         while (n != null && !n.isClickable()) n = n.getParent();
-        (n != null ? n : btn).performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        if ((n != null ? n : btn).performAction(AccessibilityNodeInfo.ACTION_CLICK)) sentAt = System.currentTimeMillis();
         if (backToApp) h.postDelayed(() -> MainActivity.backToJarvis(this), 1100);
         backToApp = true;
     }

@@ -61,7 +61,7 @@ final class Memory extends SQLiteOpenHelper {
         }
         if (l.matches("(delete|clear|forget) (all |everything )?(of )?(my |your |the |in )*(memory|memories|(that )?you (remember|know)( about me)?)")) {
             SQLiteDatabase d = getWritableDatabase();
-            for (String t : new String[]{"facts", "places", "turns", "waiting"}) d.delete(t, null, null);
+            for (String t : new String[]{"facts", "places", "turns", "waiting", "lessons", "tries"}) try { d.delete(t, null, null); } catch (Exception e) { }
             lastPlace = lastPerson = lastAnswer = "";
             Brain.history.clear();
             return new Brain.Reply("Done. My memory of you is empty.");

@@ -115,9 +115,9 @@ final class Fast {
     /** loads a whole sentence before it is needed; Voice.speak() then finds it kept */
     static void preload(Context c, String text, String key, String voice) throws Exception {
         File f = kept(c, voice, text);
-        if (f.length() > 2000 || System.currentTimeMillis() < voiceRest) return;
-        HttpURLConnection con = ask(text, key, voice);
-        try (InputStream s = con.getInputStream()) {
+        final boolean gem = voice.startsWith("gem:");       // VOICE_V2
+        if (f.length() > 2000 || !gem && System.currentTimeMillis() < voiceRest) return;
+        try (InputStream s = gem ? GemVoice.read(c, text) : ask(text, key, voice).getInputStream()) {
             ByteArrayOutputStream all = new ByteArrayOutputStream();
             byte[] b = new byte[8192];
             for (int n; (n = s.read(b)) > 0; ) all.write(b, 0, n);
@@ -139,7 +139,7 @@ final class Fast {
         int code = con.getResponseCode();
         if (code != 200) {
             java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"status\"\\s*:\\s*\"([a-z_]{3,60})\"").matcher(Brain.read(con.getErrorStream()));
-            if (code == 401 || code == 402 || code == 403) voiceRest = System.currentTimeMillis() + 30 * 60000L;      // no credit left or the key is refused: the phone's own voice, without asking each time
+            if (code == 401 || code == 402 || code == 403) voiceRest = System.currentTimeMillis() + 6 * 3600000L;      // no credit left or the key is refused: the phone's own voice, without asking each time
             throw new Exception("elevenlabs " + code + (m.find() ? " " + m.group(1) : ""));
         }
         return con;
@@ -150,6 +150,7 @@ final class Fast {
         private AudioTrack track;
         private long frames = 0;
         private int gaps = 0;
+        private int hz = HZ;            // VOICE_V2: ElevenLabs 22050, Gemini 24000
 
         synchronized void release() {
             stop = true;
@@ -160,11 +161,11 @@ final class Fast {
 
         private synchronized AudioTrack open() {
             if (stop) return null;
-            int min = AudioTrack.getMinBufferSize(HZ, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            int min = AudioTrack.getMinBufferSize(hz, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
             track = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(HZ).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                    .setBufferSizeInBytes(Math.max(min, HZ * 2)).setTransferMode(AudioTrack.MODE_STREAM).build();
+                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(hz).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(Math.max(min, hz * 2)).setTransferMode(AudioTrack.MODE_STREAM).build();
             track.play();
             return track;
         }
@@ -173,6 +174,8 @@ final class Fast {
         boolean speak(Context c, String text, String key, String voice) {
             boolean heard = false;
             HttpURLConnection con = null;
+            final boolean gem = voice.startsWith("gem:");
+            if (gem) hz = GemVoice.HZ;
             try {
                 File f = kept(c, voice, text);
                 if (text.length() > 60 && f.length() <= 2000) f = null;      // long sentences are kept only when they were loaded ahead
@@ -181,11 +184,11 @@ final class Fast {
                 boolean old = f != null && f.length() > 2000;
                 if (old) { in = Files.newInputStream(f.toPath()); f.setLastModified(System.currentTimeMillis()); }
                 else {
-                    con = ask(text, key, voice);
-                    in = con.getInputStream();
+                    if (gem) in = GemVoice.read(c, text);
+                    else { con = ask(text, key, voice); in = con.getInputStream(); }
                 }
                 byte[] buf = new byte[4096];
-                byte[] first = new byte[HZ * 2 / 5 * 2];            // 0.4 seconds in hand; Tank refills it when the internet is slow for a moment
+                byte[] first = new byte[gem ? hz / 4 * 2 : hz * 2 / 5 * 2];            // 0.4 seconds in hand; Tank refills it when the internet is slow for a moment
                 int have = 0, n;
                 AudioTrack t = null;
                 try (InputStream s = old ? in : new Tank(in)) {
@@ -204,10 +207,10 @@ final class Fast {
                         if (s instanceof Tank && ((Tank) s).empty()) {      // the voice would run dry and crackle: one clean, short pause instead
                             long played;
                             synchronized (this) { if (track == null) break; played = track.getPlaybackHeadPosition(); }
-                            if (frames - played < HZ / 8) {
+                            if (frames - played < hz / 8) {
                                 gaps++;
                                 synchronized (this) { if (track != null) track.pause(); }
-                                ((Tank) s).fill(HZ * 2 * 7 / 10, 4000);
+                                ((Tank) s).fill(hz * 2 * 7 / 10, 4000);
                                 synchronized (this) { if (track != null && !stop) track.play(); }
                             } else { Thread.sleep(15); continue; }
                         }
@@ -221,13 +224,13 @@ final class Fast {
                     }
                 }
                 if (stop) return true;
-                if (all != null && !old) keep(f, all.toByteArray());
-                write(t, new byte[HZ / 5 * 2], HZ / 5 * 2);          // so that the last word leaves the buffer
-                long end = System.currentTimeMillis() + 3000 + frames * 1000 / HZ;
+                if (all != null && !old && (!gem || GemVoice.lastWhole)) keep(f, all.toByteArray());
+                write(t, new byte[hz / 5 * 2], hz / 5 * 2);          // so that the last word leaves the buffer
+                long end = System.currentTimeMillis() + 3000 + frames * 1000 / hz;
                 while (!stop && System.currentTimeMillis() < end) {
                     int at;
                     synchronized (this) { if (track == null) break; at = track.getPlaybackHeadPosition(); }
-                    if (at >= frames - HZ / 6) break;
+                    if (at >= frames - hz / 6) break;
                     Thread.sleep(20);
                 }
                 if (gaps > 0) SessionService.tm("voice waited for the internet " + gaps + " times");
@@ -235,6 +238,7 @@ final class Fast {
             } catch (Exception e) {
                 if (!stop) VoiceGate.log(c, "voice failed: " + e.getMessage());
                 if (con != null) con.disconnect();
+                if (e instanceof GemVoice.Wrong) return stop;
                 return stop || heard;
             }
         }

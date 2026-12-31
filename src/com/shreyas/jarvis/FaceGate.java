@@ -77,7 +77,7 @@ final class FaceGate {
     static void look(Context c, Answer a) {
         final Handler h = new Handler(Looper.getMainLooper());
         final boolean[] done = {false};
-        final int[] good = {0};
+        final int[] good = {0}, seen = {0};
         final float[] best = {0};
         final FaceCam[] cam = {null};
         final java.util.function.Consumer<Boolean> end = ok -> h.post(() -> {
@@ -95,6 +95,7 @@ final class FaceGate {
                 try {
                     FaceNet.Face f = FaceNet.detect(c, b);
                     if (f == null || f.w < 70) return;
+                    seen[0]++;
                     float s = score(prints(c), FaceNet.embed(c, b, f));
                     if (s > best[0]) best[0] = s;
                     if (s >= SAME && ++good[0] >= 2) end.accept(true);
@@ -103,6 +104,7 @@ final class FaceGate {
             @Override public void failed(String why) { VoiceGate.log(c, "face check: " + why); end.accept(false); }
         });
         cam[0].start();
+        h.postDelayed(() -> { if (seen[0] == 0) end.accept(false); }, 1700);      // VOICE_V2: nobody is in front of the camera: do not wait longer
         h.postDelayed(() -> end.accept(false), 3500);
     }
     static final Runnable FREE = () -> new Thread(FaceNet::unload).start();

@@ -62,6 +62,30 @@ public class LinkService extends Service {
     static volatile String call = "", text = "";
     static volatile boolean asking = false;          // the laptop waits for a yes or no
     static volatile boolean once = false;            // one order ("tell my laptop to ..."), then the phone's JARVIS goes on as usual
+    static volatile boolean keep = false;            // PHONETALK: also without a laptop, to ring the owner with an answer
+    int rings = 0;
+    static boolean own() { return call.startsWith("own-"); }
+    static boolean bye(String t) { String l = t.toLowerCase(Locale.ROOT).replaceAll("[.?!,]+", " ").replaceAll("\\s+", " ").trim(); return l.matches(BYE) || l.matches("no|thank you|thanks|ok|okay|ok thank you|okay thank you|okay thanks"); }
+    static String from() { return own() ? "I have an answer for you" : "Your laptop is calling"; }
+
+    /** PHONETALK: this phone's own JARVIS rings its owner */
+    static void ringOwn(Context c, String t) {
+        keep = true;
+        if (me == null) try { c.startForegroundService(new Intent(c, LinkService.class)); } catch (Exception e) { android.util.Log.i("JLINK", "own: " + e); }
+        for (int i = 0; i < 40 && (me == null || state == 2); i++) Ear.sleep(250);
+        final LinkService s = me;
+        if (s == null) return;
+        s.h.post(() -> { call = "own-" + System.currentTimeMillis(); text = t; asking = false; once = false; s.rings = 0; s.ring(call, 0); });
+    }
+
+    /** the owner did not pick up: the answer goes to their own WhatsApp chat too, when I know the number and the phone is open */
+    void writeOwn() {
+        if (!own()) return;
+        final String n = getSharedPreferences("jarvis", MODE_PRIVATE).getString("myNumber", ""), t = text;
+        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (n.isEmpty() || km != null && km.isKeyguardLocked()) return;
+        new Thread(() -> PhoneTalk.note("message to the owner " + new PhoneTalk(new Brain(this), new String[]{"you", n, ""}).write(n, "This is " + Names.bot + ". You missed my call. " + t))).start();
+    }
     static volatile String knock = "", order = "";   // PHONE_ORDERS: waiting for the laptop to open
 
     final Handler h = new Handler(Looper.getMainLooper());
@@ -191,7 +215,7 @@ public class LinkService extends Service {
         nm.createNotificationChannel(cc);
         nm.createNotificationChannel(new NotificationChannel(CH_MISS, "Missed calls from the laptop", NotificationManager.IMPORTANCE_DEFAULT));
         Notification n = new Notification.Builder(this, CH).setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(Names.out("JARVIS can call you")).setContentText("Linked with your laptop").setOngoing(true)
+                .setContentTitle(Names.out("JARVIS can call you")).setContentText(key(this) == null ? "With the answer from your call" : "Linked with your laptop").setOngoing(true)
                 .setContentIntent(PendingIntent.getActivity(this, 31, new Intent(this, AssistActivity.class), PendingIntent.FLAG_IMMUTABLE)).build();
         try { startForeground(31, n); } catch (Exception e) { android.util.Log.i("JLINK", "foreground: " + e); stopSelf(); return; }
         me = this;
@@ -242,6 +266,7 @@ public class LinkService extends Service {
         long wait = 2000;
         while (run) {
             byte[] k = key(this);
+            if (k == null && keep) { synchronized (nap) { try { nap.wait(20000); } catch (InterruptedException e) { } } if (state == 0) keep = false; continue; }
             if (k == null) { h.post(this::stopSelf); return; }
             try {
                 String since = p.getString(mark, "");
@@ -288,6 +313,7 @@ public class LinkService extends Service {
 
     static void send(Context c, String kind, String words) { send(c, kind, words, null); }
     static void send(Context c, String kind, String words, String[] who) {
+        if (own() && kind.matches("answer|missed|declined|ended")) return;
         final String id = call, door = knock;
         final byte[] k = key(c);
         if (k == null) return;
@@ -573,7 +599,7 @@ public class LinkService extends Service {
         PendingIntent yes = PendingIntent.getActivity(this, 34, new Intent(open).putExtra("answer", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent no = PendingIntent.getBroadcast(this, 35, new Intent(this, LinkReceiver.class).putExtra("decline", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = new Notification.Builder(this, CH_CALL).setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(Names.out("JARVIS is calling")).setContentText("From your laptop").setCategory(Notification.CATEGORY_CALL)
+                .setContentTitle(Names.out("JARVIS is calling")).setContentText(own() ? "About your call" : "From your laptop").setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true).setContentIntent(pi).setFullScreenIntent(pi, true);
         if (Build.VERSION.SDK_INT >= 31) b.setStyle(Notification.CallStyle.forIncomingCall(new Person.Builder().setName(Names.out("JARVIS")).setImportant(true).build(), no, yes));
         else b.addAction(new Notification.Action.Builder(null, "Decline", no).build()).addAction(new Notification.Action.Builder(null, "Answer", yes).build());
@@ -587,7 +613,7 @@ public class LinkService extends Service {
         if (visible) s.getSystemService(NotificationManager.class).cancel(33); else s.note();
     }
 
-    final Runnable giveUp = () -> { if (state == 1) { stopRing(); state = 0; send(this, "missed", null); missedNote(); CallActivity.shut(); } };
+    final Runnable giveUp = () -> { if (state == 1) { stopRing(); state = 0; CallActivity.shut(); if (own() && ++rings < 2) { final String id = call; h.postDelayed(() -> ring(id, 0), 6000); return; } send(this, "missed", null); missedNote(); writeOwn(); } };
 
     void sound() {
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
@@ -637,7 +663,7 @@ public class LinkService extends Service {
     static void decline(Context c) {
         LinkService s = me;
         if (s != null) s.stopRing();
-        if (state == 1) { send(c, "declined", null); if (s != null) s.missedNote(); }
+        if (state == 1) { send(c, "declined", null); if (s != null) { s.missedNote(); s.writeOwn(); } }
         state = 0;
         CallActivity.shut();
     }
@@ -661,9 +687,9 @@ public class LinkService extends Service {
         s.heardUi("“" + t + "”");
         s.lastVoice = System.currentTimeMillis();
         LiveLink.until = System.currentTimeMillis() + 900000;
-        if (!owner) { s.say("Sorry, only my owner can tell the laptop what to do."); return; }
+        if (!owner && !own()) { s.say("Sorry, only my owner can tell the laptop what to do."); return; }
         String l = t.toLowerCase(Locale.ROOT).replaceAll("[.?!,]+", " ").replaceAll("\\s+", " ").trim();
-        if (l.matches(BYE) || (!asking && l.matches("no|thank you|thanks"))) {
+        if (l.matches(BYE) || own() || (!asking && l.matches("no|thank you|thanks"))) {
             over(s);
             s.endAfterSpeech = true;
             s.say("Okay. Goodbye.");

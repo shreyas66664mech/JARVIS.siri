@@ -203,8 +203,9 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             @Override public void level(float v) { }
             @Override public void speechStarted() {
                 if (w != null) w.cancel();
+                if (ownEar != null) ownEar.endSilenceMs = 800;
                 w = new LiveWords(MainActivity.this, want, new LiveWords.Out() {
-                    @Override public void partial(String s) { }
+                    @Override public void partial(String s) { Ear e = ownEar; if (e != null) e.endSilenceMs = Brain.unfinished(s) ? 1900 : 800; }
                     @Override public void words(ArrayList<String> r, float[] conf, int e) {
                         final Thread t = check;
                         if (r == null && e != 0 && e != SpeechRecognizer.ERROR_NO_MATCH && e != SpeechRecognizer.ERROR_SPEECH_TIMEOUT && lastPcm != null) {
@@ -269,6 +270,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     /** PHONE_ORDERS: "tell my laptop to ..." said to the full-screen dashboard: the talking panel takes it to the laptop */
     boolean toLaptop(String t) {
         if (Names.maybe(t)) { toPanel(t); return true; }               // NAMES_V1, SCAN_V1
+        if (Brain.placing() || Brain.pick != null && System.currentTimeMillis() < Brain.pickUntil || Brain.callAndSay(t.toLowerCase(java.util.Locale.ROOT).replaceAll("[.?!,]+", " ").replaceAll("\\s+", " ").trim()) || Brain.talkOrder(t.toLowerCase(java.util.Locale.ROOT).replaceAll("[.?!,]+", " ").replaceAll("\\s+", " ").trim()) != null) { toPanel(t); return true; }      // PHONETALK: also without a laptop
         if (LinkService.key(this) == null || Brain.talkOrder(t.toLowerCase(java.util.Locale.ROOT).replaceAll("[.?!,]+", " ").replaceAll("\\s+", " ").trim()) == null && LinkService.order(t) == null && !LinkService.maybe(t)) return false;
         toPanel(t);
         return true;

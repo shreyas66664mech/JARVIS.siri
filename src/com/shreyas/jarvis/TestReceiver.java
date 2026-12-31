@@ -25,6 +25,25 @@ public class TestReceiver extends BroadcastReceiver {
         if (i.getBooleanExtra("scanstate", false)) { setResultData(ScanActivity.state); return; }
         if (i.hasExtra("testname")) { String n = i.getStringExtra("testname"); Names.test = n == null || n.isEmpty() ? null : Names.valid(n); Names.load(c); setResultData("name now " + Names.bot + (Names.test == null ? " (the saved one)" : " (only for this test)")); return; }   // NAMES_V1
         if (i.getStringExtra("canon") != null) { setResultData(Names.canon(i.getStringExtra("canon"))); return; }
+        final String rm = i.getStringExtra("room"), pt = i.getStringExtra("pretendtalk");      // PHONETALK: nobody is called: an empty call room, or a made-up person from a sound file
+        if (rm != null || pt != null) {
+            try {
+                PhoneTalk t = new PhoneTalk(new Brain(c.getApplicationContext()), new String[]{"Test Person", "", i.getStringExtra("msg") == null ? "I will come home late today" : i.getStringExtra("msg")});
+                t.quiet = true;
+                if (rm != null) { t.link = rm; if (i.getStringExtra("far") != null) t.far = wav(c, i.getStringExtra("far")); } else t.pretend = wav(c, pt);
+                PhoneTalk.now = t;
+                new Thread(t, "JTalk").start();
+                setResultData("started");
+            } catch (Exception e) { setResultData("" + e); }
+            return;
+        }
+        final String fw = i.getStringExtra("findwa");        // is this person in WhatsApp? Nothing is opened or sent.
+        if (fw != null) { PhoneTalk t = new PhoneTalk(new Brain(c.getApplicationContext()), new String[]{fw, "", ""}); t.job = 3; new Thread(t, "JTalk").start(); setResultData("looking"); return; }
+        if (i.getBooleanExtra("talkstop", false)) { PhoneTalk t = PhoneTalk.now; if (t != null) t.cancel = true; setResultData("" + (t != null)); return; }
+        final String way = i.getStringExtra("ownring");
+        if (way != null) { final Context app = c.getApplicationContext(); new Thread(() -> LinkService.ringOwn(app, way)).start(); setResultData("ok"); return; }
+        final String st = i.getStringExtra("soundtest");
+        if (st != null) { final PendingResult pr = goAsync(); final Context app = c.getApplicationContext(); new Thread(() -> { String o; try { o = SoundTest.run(app, wav(app, st)); } catch (Exception e) { o = "" + e; } android.util.Log.i("JSOUND", o); pr.setResultData(o); pr.finish(); }).start(); return; }
         if (i.getBooleanExtra("linkstatus", false)) { setResultData(LinkService.status(c)); return; }
         if (i.getBooleanExtra("livestatus", false)) { LiveLink l = LiveLink.me; setResultData(l == null ? "no live screen" : l.w + "x" + l.h + ", packets " + l.received + ", places " + l.count() + " of " + l.have.length + ", arrow " + l.cx + " " + l.cy); return; }
         if (owner(c, i)) return;
@@ -38,6 +57,8 @@ public class TestReceiver extends BroadcastReceiver {
                     Ear.sleep(400);
                     s.speechStarted();
                     for (int k = 0; k < p.length; k += 1600) { int n = Math.min(1600, p.length - k); short[] b = new short[n]; System.arraycopy(p, k, b, 0, n); s.piece(b, n); Ear.sleep(100); }
+                    for (int k = 0; k < Math.min(s.ear.endSilenceMs, 1900) / 100; k++) { s.piece(new short[1600], 1600); Ear.sleep(100); }      // VOICE_V2
+                    SessionService.tm("sentence over");
                     s.sentence(p, p.length);
                 }).start();
                 setResultData("ok");
@@ -48,6 +69,43 @@ public class TestReceiver extends BroadcastReceiver {
             TopBar.BarView b = TopBar.bar; TopBar.Card k = TopBar.card;
             setResultData("open " + TopBar.open + ", session " + (s != null) + ", mode " + TopBar.mode + ", panel " + (SessionService.ui != null) + ", ball " + (s != null && s.orb != null) + ", circle " + (TopBar.fx != null)
                     + (b == null ? ", no bar" : ", window " + b.getWidth() + "x" + b.getHeight() + " at y " + b.lp.y) + ", line [" + TopBar.line + "]" + (k == null ? "" : ", CARD " + k.kind + " | " + k.title + " | " + k.steps.size() + " steps, first " + String.join(": ", k.steps.get(0))));
+            return;
+        }
+        if (i.getStringExtra("voices") != null) {        // VOICE_V2: which voices does this phone have for a language?
+            StringBuilder b = new StringBuilder();
+            if (s != null && s.tts != null && s.tts.getVoices() != null) for (android.speech.tts.Voice v : s.tts.getVoices()) if (v.getName().startsWith(i.getStringExtra("voices")))
+                b.append(v.getName()).append(v.isNetworkConnectionRequired() ? " NET" : "").append(v.getFeatures().contains("notInstalled") ? " MISSING" : "").append(" q").append(v.getQuality()).append("; ");
+            setResultData(b.toString());
+            return;
+        }
+        if (s != null && i.getStringExtra("synth") != null) {        // VOICE_V2: a voice into a file: nothing is heard
+            final PendingResult pr = goAsync(); final long t0 = System.currentTimeMillis(); final long[] first = {0};
+            final android.speech.tts.TextToSpeech[] x = {null};
+            final java.io.File f = new java.io.File(c.getExternalFilesDir(null), new java.io.File(i.getStringExtra("synth")).getName() + ".wav");
+            x[0] = new android.speech.tts.TextToSpeech(c.getApplicationContext(), ok -> {
+                final long t1 = System.currentTimeMillis();
+                for (android.speech.tts.Voice v : x[0].getVoices()) if (v.getName().equals(i.getStringExtra("synth"))) x[0].setVoice(v);
+                if (i.hasExtra("pitch")) x[0].setPitch(i.getFloatExtra("pitch", 1f));
+                x[0].setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String id) { }
+                    @Override public void onAudioAvailable(String id, byte[] d) { if (first[0] == 0) first[0] = System.currentTimeMillis() - t1; }
+                    @Override public void onDone(String id) { pr.setResultData("ready " + (t1 - t0) + " first sound " + first[0] + " all " + (System.currentTimeMillis() - t1) + " ms, " + f.length() + " bytes"); pr.finish(); x[0].shutdown(); }
+                    @Override public void onError(String id) { pr.setResultData("failed"); pr.finish(); x[0].shutdown(); }
+                });
+                x[0].synthesizeToFile(i.getStringExtra("text"), new android.os.Bundle(), f, "t");
+            }, "com.google.android.tts");
+            return;
+        }
+        if (s != null && i.getStringExtra("hearwav") != null) {      // VOICE_V2: what does the recognizer write for this sound?
+            final PendingResult pr = goAsync();
+            try {
+                final short[] p = wav(c, i.getStringExtra("hearwav")); final long t0 = System.currentTimeMillis();
+                final LiveWords lw = new LiveWords(c, s.recognizerIntent().putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, i.getStringExtra("lang")), new LiveWords.Out() {
+                    @Override public void partial(String t) { }
+                    @Override public void words(java.util.ArrayList<String> r, float[] conf, int e) { pr.setResultData((System.currentTimeMillis() - t0) + " ms, code " + e + ": " + r); pr.finish(); }
+                });
+                lw.add(p, 0, p.length); lw.end();
+            } catch (Exception e) { pr.setResultData("no: " + e); pr.finish(); }
             return;
         }
         String bs = i.getStringExtra("barsay");
@@ -88,8 +146,9 @@ public class TestReceiver extends BroadcastReceiver {
                     Router.dry = true;
                     Router.last = "";
                     Brain.Reply r = s.brain.handle(dry);
-                    o = r.talk != null ? "TALK " + r.talk[0] + " | digits " + r.talk[1].length() + " | " + r.talk[2] : (Brain.held != null ? "ASKS " : r.act != null ? "DOES " : "SAYS ") + r.say;
-                    Brain.held = null;
+                    o = r.talk != null ? (r.phone ? "PHONE " : "LAPTOP ") + "TALK " + r.talk[0] + " | digits " + r.talk[1].length() + " | " + r.talk[2] : (Brain.held != null ? "ASKS " : r.act != null ? "DOES " : "SAYS ") + r.say;
+                    if (i.getBooleanExtra("fresh", true)) Brain.held = null;
+                    if (i.getBooleanExtra("fresh", true)) Brain.place = null;
                     if (i.getBooleanExtra("route", false)) o = Router.last + " " + o + (r.card == null || r.card.isEmpty() ? "" : " | CARD " + r.card.replace("\n", " / "));
                 } catch (Exception e) { o = "" + e; }
                 Router.dry = false;

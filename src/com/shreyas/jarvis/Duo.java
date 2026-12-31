@@ -52,7 +52,7 @@ final class Duo {
                 f.run();
                 try {
                     String key = VoiceGate.prefs(k).getString("elKey", "");
-                    if (!key.isEmpty() && !f.get().isEmpty()) Fast.preload(k, Names.out(f.get()), key, VoiceGate.prefs(k).getString("elVoice", SessionService.FEMALE_VOICE));
+                    if ((GemVoice.can(k) || !key.isEmpty()) && !f.get().isEmpty()) Fast.preload(k, Names.out(f.get()), key, GemVoice.can(k) ? "gem:" + GemVoice.name(k) : VoiceGate.prefs(k).getString("elVoice", SessionService.FEMALE_VOICE));
                 } catch (Exception e) { }
             });
             voices.put(n, v);

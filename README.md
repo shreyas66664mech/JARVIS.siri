@@ -8,7 +8,10 @@ There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.
 
 ## What it can do
 **Every day**
-- Works over any app: say "Hey Jarvis". The ball jumps through a circle of light and a small black pill opens round the camera, so the screen stays free. Its three lines are red for the owner and blue in guest mode. Tap the pill for the big panel, swipe it up to close JARVIS, or hold it, drag it down and drop it on the ✕. Female or male voice.
+- Works over any app: say "Hey Jarvis". The ball jumps through a circle of light and a small black pill opens round the camera, so the screen stays free. Its three lines are red for the owner and blue in guest mode. Tap the pill for the big panel, swipe it up to close JARVIS, or hold it, drag it down and drop it on the ✕.
+- **A clear new voice,** female or male: say "male voice on", "female voice on" or "next voice". It speaks natural Kannada too: just talk in Kannada, no mode is needed.
+- **Learns from its mistakes:** say "no, I meant ..." and it remembers. "What did you learn?" lists the lessons, "forget the last lesson" removes one.
+- **Fast:** apps and videos open while JARVIS is still speaking, and answers are prepared while you finish your sentence.
 - When JARVIS explains something, the bar grows into a picture card with the steps.
 - Your own names: tap the small settings icon in the dashboard. Name it Ultron and say "Hey Ultron". "Hey Jarvis" always works too.
 - Opens apps, sends WhatsApp messages, calls people, sets alarms and reminders, plays YouTube and skips ads.
@@ -32,14 +35,15 @@ There is also a [JARVIS for Windows](https://github.com/shreyas66664mech/Jarvis.
 - **Connect by scanning:** tap the settings icon, then **Connect laptop**, and scan the code that JARVIS shows on the laptop. The first phone becomes the owner; each code works once. Another phone, or JARVIS on a new computer, needs your **Allow** on this phone.
 - **They talk to each other:** "Discuss with my laptop if I should study now or later." Phone and laptop each think for themselves, Number Three gives the verdict, and you get a call with the result.
 - **Number Three:** when the laptop is guarded and somebody comes, it calls this phone.
+- **Calls from this phone too:** "Call my friend from my phone and tell him I will be late." It calls on WhatsApp quietly, says it is your AI assistant, talks, and then calls you with the answer. This needs the JARVIS accessibility switch and has been tried on one Samsung phone so far.
 - "Tell my laptop to ...", "call my laptop", "show me my laptop's screen" (live screen and camera).
 
-The calls to other people are made by the laptop, because Android does not let an ordinary app speak inside a call. The laptop must be on and unlocked, linked with the phone, with WhatsApp Desktop signed in and VB-CABLE installed. Everything else works without a laptop.
+For calls made by the laptop, the laptop must be on and unlocked, linked with the phone, with WhatsApp Desktop signed in and VB-CABLE installed. Everything else works without a laptop.
 
 Please tell people that an AI assistant may call or text them for you.
 
 ## Privacy
-Your voice and face prints stay on your phone. The sound of your commands goes to the phone's speech recognizer (Google) to be turned into words. Your questions go to Google Gemini. The words on your screen go to Gemini only while JARVIS does a task with several steps, or when you ask about the screen. Replies go to ElevenLabs to be spoken; without it, the phone's own voice speaks. Messages to your laptop are locked with your own key and travel through the free relay ntfy.sh, with ntfy.adminforge.de as a spare.
+Your voice and face prints stay on your phone. The sound of your commands goes to the phone's speech recognizer (Google) to be turned into words. Your questions go to Google Gemini. The words on your screen go to Gemini only while JARVIS does a task with several steps, or when you ask about the screen. Replies go to Google Gemini or ElevenLabs to be spoken; without them, the phone's own voice speaks. When JARVIS hears that you spoke another language, it sends that one sentence to Google once more to understand it. Messages to your laptop are locked with your own key and travel through the free relay ntfy.sh, with ntfy.adminforge.de as a spare.
 
 ## What is in this repository
 - `src/` and `res/`: the app source (Java) and resources (icons, layouts).

@@ -124,7 +124,7 @@ public class CallActivity extends Activity implements SessionService.Ui {
     }
 
     /** it rings again while this screen is still open */
-    void fresh() { if (!talking) { stateV.setText("Your laptop is calling"); sayV.setText(""); heardV.setText(""); hint(""); } }
+    void fresh() { if (!talking) { stateV.setText(LinkService.from()); sayV.setText(""); heardV.setText(""); hint(""); } }
     @Override protected void onPause() { super.onPause(); shown = false; SessionService.detach(this); if (!isFinishing()) LinkService.screen(false); }
     @Override protected void onDestroy() { if (me == this) me = null; if (live != null) live.off(); h.removeCallbacksAndMessages(null); SessionService.detach(this); super.onDestroy(); }
     @Override public void onBackPressed() { if (live != null && live.big) live.size(false); else moveTaskToBack(true); }
@@ -285,7 +285,7 @@ public class CallActivity extends Activity implements SessionService.Ui {
         root.setPadding(dp(20), dp(64), dp(20), dp(48));
         text(root, 34, Color.WHITE, 0).setText(Names.out("JARVIS"));
         stateV = text(root, 16, 0xFF8FF0FF, 4);
-        stateV.setText("Your laptop is calling");
+        stateV.setText(LinkService.from());
         orb = new Orb();
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(dp(230), dp(230));
         op.topMargin = dp(20);
